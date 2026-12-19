@@ -1,0 +1,57 @@
+export type MarketplacePlatform = 'shopee' | 'tiktok_shop' | 'tokopedia' | 'lazada' | 'whatsapp';
+export type VerificationStatus = 'pending' | 'verified' | 'cancelled';
+
+export interface FinishedProduct {
+  id: string;
+  sku: string;
+  name: string;
+  variant: string;
+  barcode: string;
+  stock: number;
+  initialStock: number;
+}
+
+export interface VerificationItem {
+  id: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  barcode: string;
+  requiredQty: number;
+  scannedQty: number;
+}
+
+export interface OrderVerification {
+  id: string;
+  trackingNumber: string;
+  orderId: string;
+  platform: MarketplacePlatform;
+  expedisi: string;
+  buyerName: string;
+  status: VerificationStatus;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  supervisorOverride?: boolean;
+  overrideReason?: string;
+  items: VerificationItem[];
+}
+
+export interface StockMutation {
+  id: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  type: 'masuk' | 'keluar';
+  quantity: number;
+  referenceTracking?: string;
+  referenceOrderId?: string;
+  adminName: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface AppState {
+  products: FinishedProduct[];
+  orders: OrderVerification[];
+  mutations: StockMutation[];
+}
