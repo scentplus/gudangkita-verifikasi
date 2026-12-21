@@ -27,6 +27,7 @@ import {
   syncCompleteVerification,
   syncInsertProduct,
   syncItemScanProgress,
+  syncUpsertOrdersToCloud,
 } from './services/verificationStore';
 import { fetchOrdersFromPusatIntegrasi } from './services/pusatIntegrasi';
 import { playFeedback, unlockAudio } from './utils/scanAudio';
@@ -106,12 +107,39 @@ export default function App() {
     setSyncingOrders(true);
     setSyncNotice(null);
     const result = await fetchOrdersFromPusatIntegrasi(100);
-    setSyncingOrders(false);
     if (!result.ok) {
+      setSyncingOrders(false);
       setSyncNotice({ kind: 'err', text: result.error });
       return;
     }
     const { orders: incoming, meta } = result.data;
+
+    let cloudNote = '';
+    if (isSupabaseConfigured) {
+      const cloudRes = await syncUpsertOrdersToCloud(incoming, state.products);
+      if (cloudRes.ok) {
+        const refreshed = await fetchCloudState();
+        if (refreshed) {
+          setState(refreshed);
+          setSyncingOrders(false);
+          setSyncNotice({
+            kind: 'ok',
+            text: `Sinkronisasi & simpan ke Supabase selesai (${meta.from} s.d. ${meta.to}): Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount} (${cloudRes.saved} tersimpan, ${cloudRes.skippedLocked} dilewati karena sudah final).`,
+          });
+          return;
+        }
+        cloudNote = ` Tersimpan di Supabase (${cloudRes.saved} baris).`;
+      } else {
+        setSyncingOrders(false);
+        setSyncNotice({
+          kind: 'err',
+          text: `Pesanan berhasil ditarik, tetapi gagal simpan ke Supabase: ${cloudRes.error}`,
+        });
+        return;
+      }
+    }
+
+    setSyncingOrders(false);
     setState((prev) => {
       const productByCode = new Map<string, (typeof prev.products)[number]>();
       for (const p of prev.products) {
@@ -151,7 +179,7 @@ export default function App() {
       }
       setSyncNotice({
         kind: 'ok',
-        text: `Sinkronisasi selesai (${meta.from} s.d. ${meta.to}): Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount} (${added} baru, ${updated} diperbarui).`,
+        text: `Sinkronisasi selesai (${meta.from} s.d. ${meta.to}): Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount} (${added} baru, ${updated} diperbarui).${cloudNote}`,
       });
       return { ...prev, orders: nextOrders };
     });

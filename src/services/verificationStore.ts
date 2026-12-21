@@ -74,10 +74,10 @@ export async function fetchCloudState(): Promise<AppState | null> {
 
   const orders: OrderVerification[] = (ordRes.data ?? []).map((o: Record<string, unknown>) => ({
     id: String(o.id),
-    trackingNumber: String(o.tracking_number),
+    trackingNumber: o.tracking_number ? String(o.tracking_number) : '',
     orderId: String(o.order_id),
     platform: (o.platform as OrderVerification['platform']) || 'shopee',
-    expedisi: String(o.expedisi ?? ''),
+    expedisi: String(o.expedisi ?? '-'),
     buyerName: String(o.buyer_name ?? '-'),
     status: (o.status as OrderVerification['status']) || 'pending',
     verifiedBy: o.verified_by ? String(o.verified_by) : undefined,
@@ -158,4 +158,151 @@ export async function syncInsertProduct(product: {
     return null;
   }
   return data?.id ? String(data.id) : null;
+}
+
+function isUuid(val: string | undefined | null): boolean {
+  return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+}
+
+export async function syncUpsertOrdersToCloud(
+  incoming: OrderVerification[],
+  products: FinishedProduct[],
+): Promise<{ ok: boolean; saved: number; skippedLocked: number; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, saved: 0, skippedLocked: 0, error: 'Supabase belum dikonfigurasi.' };
+  }
+  if (incoming.length === 0) {
+    return { ok: true, saved: 0, skippedLocked: 0 };
+  }
+
+  // Ambil status eksisting agar pesanan verified/cancelled di DB tidak pernah tertimpa
+  const orderIds = Array.from(new Set(incoming.map((o) => o.orderId).filter(Boolean)));
+  const { data: existingRows, error: fetchErr } = await supabase
+    .from('order_verifications')
+    .select('id, platform, order_id, status')
+    .in('order_id', orderIds);
+
+  if (fetchErr) {
+    console.error('[Supabase sync lookup error]', fetchErr);
+    return { ok: false, saved: 0, skippedLocked: 0, error: fetchErr.message };
+  }
+
+  const existingMap = new Map<string, { id: string; status: string }>();
+  for (const r of existingRows ?? []) {
+    existingMap.set(`${r.platform}:${r.order_id}`, {
+      id: String(r.id),
+      status: String(r.status),
+    });
+  }
+
+  const productByCode = new Map<string, FinishedProduct>();
+  for (const p of products) {
+    productByCode.set(p.sku.toUpperCase(), p);
+    productByCode.set(p.barcode.toUpperCase(), p);
+  }
+
+  let saved = 0;
+  let skippedLocked = 0;
+  const nowIso = new Date().toISOString();
+
+  // Upsert header pesanan yang belum dikunci (verified/cancelled)
+  const toUpsert = incoming.filter((o) => {
+    const existing = existingMap.get(`${o.platform}:${o.orderId}`);
+    if (existing && (existing.status === 'verified' || existing.status === 'cancelled')) {
+      skippedLocked += 1;
+      return false;
+    }
+    return true;
+  });
+
+  if (toUpsert.length === 0) {
+    return { ok: true, saved: 0, skippedLocked };
+  }
+
+  const headerPayload = toUpsert.map((o) => ({
+    platform: o.platform,
+    order_id: o.orderId,
+    tracking_number: o.trackingNumber.trim() || null,
+    expedisi: o.expedisi || '-',
+    buyer_name: o.buyerName || '-',
+    status: o.status,
+    source: 'pusat_integrasi',
+    updated_at: nowIso,
+  }));
+
+  const { data: upsertedRows, error: upsertErr } = await supabase
+    .from('order_verifications')
+    .upsert(headerPayload, { onConflict: 'platform,order_id' })
+    .select('id, platform, order_id');
+
+  if (upsertErr) {
+    console.error('[Supabase sync upsert error]', upsertErr);
+    return {
+      ok: false,
+      saved: 0,
+      skippedLocked,
+      error: `${upsertErr.message} (Pastikan supabase/migration_sync_pusat_integrasi.sql sudah dijalankan di SQL Editor.)`,
+    };
+  }
+
+  const idByKey = new Map<string, string>();
+  for (const r of upsertedRows ?? []) {
+    idByKey.set(`${r.platform}:${r.order_id}`, String(r.id));
+  }
+
+  // Untuk pesanan baru yang belum punya item di DB, masukkan rincian itemnya
+  const newVerificationIds: string[] = [];
+  for (const o of toUpsert) {
+    const key = `${o.platform}:${o.orderId}`;
+    const vid = idByKey.get(key);
+    if (vid && !existingMap.has(key)) {
+      newVerificationIds.push(vid);
+    }
+  }
+
+  const itemPayload: Array<{
+    verification_id: string;
+    product_id: string | null;
+    sku: string;
+    product_name: string;
+    barcode: string;
+    required_qty: number;
+    scanned_qty: number;
+  }> = [];
+
+  for (const o of toUpsert) {
+    const key = `${o.platform}:${o.orderId}`;
+    const vid = idByKey.get(key);
+    if (!vid || existingMap.has(key)) continue;
+    for (const it of o.items) {
+      const matched =
+        productByCode.get(it.sku.toUpperCase()) || productByCode.get(it.barcode.toUpperCase());
+      const resolvedProdId = matched?.id ?? (isUuid(it.productId) ? it.productId : null);
+      itemPayload.push({
+        verification_id: vid,
+        product_id: isUuid(resolvedProdId) ? resolvedProdId : null,
+        sku: it.sku,
+        product_name: it.productName,
+        barcode: matched?.barcode || it.barcode,
+        required_qty: Math.max(1, it.requiredQty),
+        scanned_qty: 0,
+      });
+    }
+    saved += 1;
+  }
+
+  if (itemPayload.length > 0) {
+    const { error: itemErr } = await supabase.from('order_verification_items').insert(itemPayload);
+    if (itemErr) {
+      console.error('[Supabase sync items insert error]', itemErr);
+      return {
+        ok: false,
+        saved,
+        skippedLocked,
+        error: `Header tersimpan, tetapi gagal menyimpan item pesanan: ${itemErr.message}`,
+      };
+    }
+  }
+
+  return { ok: true, saved: saved + (toUpsert.length - newVerificationIds.length), skippedLocked };
 }
