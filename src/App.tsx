@@ -16,8 +16,6 @@ import {
   Search,
   UserCheck,
   LogOut,
-  ArrowRight,
-  Clock,
   Warehouse,
 } from 'lucide-react';
 import type { AppState, OrderVerification, VerificationStatus } from './types/verification';
@@ -94,6 +92,47 @@ export default function App() {
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err' | 'info'; text: string } | null>(null);
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
+
+  const handleCancelAndRestock = (order: OrderVerification) => {
+    const timestamp = nowWibLabel();
+    const pic = adminName.trim() || 'Admin';
+    setState((prev) => {
+      const nextProducts = prev.products.map((p) => {
+        const matched = order.items.filter((it) => it.productId === p.id);
+        if (!matched.length) return p;
+        const restoreQty = matched.reduce((sum, it) => sum + it.requiredQty, 0);
+        return { ...p, stock: p.stock + restoreQty };
+      });
+      const restockMutations = order.items.map((it) => ({
+        id: `mut-restock-${Date.now()}-${it.id}`,
+        productId: it.productId,
+        sku: it.sku,
+        productName: it.productName,
+        type: 'masuk' as const,
+        quantity: it.requiredQty,
+        referenceTracking: order.trackingNumber,
+        referenceOrderId: order.orderId,
+        adminName: pic,
+        note: 'Restock Batal setelah Verifikasi',
+        createdAt: timestamp,
+      }));
+      const nextOrders = prev.orders.map((o) =>
+        o.id === order.id
+          ? { ...o, status: 'cancelled' as const, verifiedBy: pic, verifiedAt: timestamp }
+          : o,
+      );
+      return {
+        products: nextProducts,
+        orders: nextOrders,
+        mutations: [...restockMutations, ...prev.mutations],
+      };
+    });
+    playFeedback('step', soundOn);
+    setBanner({
+      kind: 'info',
+      text: `Pesanan ${order.trackingNumber} dibatalkan dan stok fisik berhasil dikembalikan (+mutasi masuk).`,
+    });
+  };
 
   // Filter Daftar Pesanan & Audit
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | VerificationStatus>('pending');
@@ -655,348 +694,297 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
-          {/* TAB 1: VERIFIKASI ADMIN (SPLIT-SCREEN WORKSTATION) */}
+          {/* TAB 1: VERIFIKASI ADMIN (MATCHING SCAN PESANAN REFERENCE) */}
           {activeTab === 'verify' && (
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-              {/* Left: Focused Scan Workstation */}
-              <div className="xl:col-span-8 space-y-5">
-                <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="inline-block font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-slate-900 text-white uppercase tracking-wider">
-                        Langkah 1
-                      </span>
-                      <h2 className="text-base font-bold text-slate-900 mt-1.5">
-                        Scan Nomor Resi Pengiriman
-                      </h2>
-                    </div>
-                    <span className="text-[11px] font-medium text-slate-500">
-                      Hanya resi yang sudah diproses (memiliki nomor resi) yang bisa diverifikasi.
-                    </span>
-                  </div>
+            <div className="space-y-5">
+              {/* Top Card: Scan Pesanan (2 inline inputs) */}
+              <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
+                <h2 className="text-base font-extrabold text-slate-900 text-center">
+                  Scan Pesanan
+                </h2>
 
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
                       openOrderByTracking(trackingInput);
                     }}
-                    className="flex gap-2"
                   >
+                    <label
+                      htmlFor="vp-resi-input"
+                      className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5"
+                    >
+                      Nomor Resi / Paket
+                    </label>
                     <input
                       ref={trackingRef}
+                      id="vp-resi-input"
                       type="text"
                       value={trackingInput}
                       onChange={(e) => setTrackingInput(e.target.value)}
-                      placeholder="Scan barcode resi atau ketik nomor resi..."
+                      placeholder="Harap Isi Nomor Resi / Nomor"
                       autoFocus
-                      className="flex-1 h-12 px-4 rounded-xl border border-slate-300 bg-slate-50 font-mono text-sm font-semibold text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 font-mono text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500"
                     />
-                    <button
-                      type="submit"
-                      className="px-5 h-12 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer shrink-0"
-                    >
-                      Cek Resi
-                    </button>
                   </form>
 
-                  {banner && (
-                    <div
-                      className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center gap-2.5 ${
-                        banner.kind === 'ok'
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                          : banner.kind === 'err'
-                            ? 'bg-rose-50 border-rose-200 text-rose-800'
-                            : 'bg-slate-100 border-slate-200 text-slate-800'
-                      }`}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      scanProductBarcode(productInput);
+                    }}
+                  >
+                    <label
+                      htmlFor="vp-sku-input"
+                      className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5"
                     >
-                      {banner.kind === 'ok' ? (
-                        <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-                      ) : banner.kind === 'err' ? (
-                        <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
-                      ) : (
-                        <ScanBarcode className="w-4 h-4 shrink-0 text-slate-600" />
+                      SKU Gudang
+                    </label>
+                    <input
+                      ref={productRef}
+                      id="vp-sku-input"
+                      type="text"
+                      value={productInput}
+                      onChange={(e) => setProductInput(e.target.value)}
+                      placeholder="SKU Gudang / Barcode GTIN"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 font-mono text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500"
+                    />
+                  </form>
+                </div>
+
+                {/* Quick demo chips */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-slate-400">Uji resi:</span>
+                    {pendingQueue.map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => openOrderByTracking(o.trackingNumber)}
+                        className="px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 font-mono font-semibold text-slate-700 cursor-pointer"
+                      >
+                        {o.trackingNumber}
+                      </button>
+                    ))}
+                  </div>
+                  {activeOrder && activeOrder.status === 'pending' && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-slate-400">Simulasi botol:</span>
+                      {state.products.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => scanProductBarcode(p.barcode)}
+                          className="px-2 py-0.5 rounded-md border border-indigo-200 bg-indigo-50/60 hover:bg-indigo-100 text-indigo-800 font-medium cursor-pointer"
+                        >
+                          {p.sku}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {banner && (
+                  <div
+                    className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                      banner.kind === 'ok'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : banner.kind === 'err'
+                          ? 'bg-rose-50 border-rose-200 text-rose-800'
+                          : 'bg-slate-100 border-slate-200 text-slate-800'
+                    }`}
+                  >
+                    {banner.kind === 'ok' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                    ) : banner.kind === 'err' ? (
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                    ) : (
+                      <ScanBarcode className="w-4 h-4 shrink-0 text-slate-600" />
+                    )}
+                    <span>{banner.text}</span>
+                  </div>
+                )}
+              </section>
+
+              {/* Bottom 2-Column Split: Scan Saat Ini (Left) & Riwayat Pemeriksaan (Right) */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+                {/* Left: Scan Saat Ini */}
+                <section className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden flex flex-col min-h-[420px]">
+                  <div className="p-5 border-b border-slate-100 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-extrabold text-slate-900">Scan Saat Ini</h3>
+                      <div className="flex items-center gap-2">
+                        {activeOrder && activeOrder.status === 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => setOverrideOpen((v) => !v)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                          >
+                            <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Override</span>
+                          </button>
+                        )}
+                        {activeOrder && activeOrder.status === 'verified' && (
+                          <button
+                            type="button"
+                            onClick={() => handleCancelAndRestock(activeOrder)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-700 cursor-pointer"
+                          >
+                            <span>Batalkan &amp; Kembalikan Stok</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Nomor Resi
+                        </div>
+                        <div className="font-mono font-extrabold text-indigo-700 mt-0.5 truncate">
+                          {activeOrder ? activeOrder.trackingNumber || activeOrder.orderId : '--'}
+                        </div>
+                      </div>
+                      {activeOrder && (
+                        <span
+                          className={`px-2.5 py-1 rounded-full border text-[11px] font-bold shrink-0 ${STATUS_META[activeOrder.status].badge}`}
+                        >
+                          {STATUS_META[activeOrder.status].label}
+                        </span>
                       )}
-                      <span>{banner.text}</span>
+                    </div>
+                  </div>
+
+                  {overrideOpen && activeOrder && activeOrder.status === 'pending' && (
+                    <div className="px-5 py-3 bg-amber-50/70 border-b border-amber-200 text-xs space-y-2">
+                      <div className="font-bold text-amber-900">Konfirmasi Manual Supervisor</div>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={overrideReason}
+                          onChange={(e) => setOverrideReason(e.target.value)}
+                          placeholder="Alasan (mis. barcode botol rusak)"
+                          className="flex-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          disabled={!overrideReason.trim()}
+                          onClick={() => completeOrder(activeOrder, true, overrideReason.trim())}
+                          className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white font-bold cursor-pointer"
+                        >
+                          Sahkan
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="bg-slate-50 border-b border-slate-100 px-5 py-2.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <span>SKU</span>
+                    <span>Jumlah</span>
+                  </div>
+
+                  {!activeOrder ? (
+                    <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2">
+                      <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center">
+                        <ScanBarcode className="w-6 h-6" />
+                      </div>
+                      <div className="text-sm font-bold text-slate-800">Tidak Ada Riwayat Scan</div>
+                      <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
+                        Harap hubungkan Scanner ke Komputer &amp; Scan Paket terlebih dahulu untuk mulai memproses inventaris.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 flex-1 overflow-y-auto">
+                      {activeOrder.items.map((it) => {
+                        const done = it.scannedQty >= it.requiredQty;
+                        return (
+                          <div
+                            key={it.id}
+                            className={`px-5 py-3.5 flex items-center justify-between gap-3 ${
+                              done ? 'bg-emerald-50/50' : 'bg-white'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-mono text-xs font-bold text-slate-900 truncate">
+                                {it.sku}
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {it.productName} • {it.barcode}
+                              </div>
+                            </div>
+                            <span
+                              className={`px-3 py-1 rounded-lg font-mono text-xs font-extrabold tabular shrink-0 ${
+                                done
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-slate-100 text-slate-900 border border-slate-200'
+                              }`}
+                            >
+                              {it.scannedQty}/{it.requiredQty}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </section>
 
-                {/* Active Order Checklist & Scan Produk */}
-                {activeOrder ? (
-                  <section
-                    className={`bg-white rounded-2xl p-5 sm:p-6 shadow-xs space-y-5 border-2 ${
-                      activeOrder.status === 'verified'
-                        ? 'border-emerald-500'
-                        : activeOrder.status === 'cancelled'
-                          ? 'border-rose-500'
-                          : 'border-slate-900'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-base font-extrabold text-slate-900">
-                            {activeOrder.trackingNumber || activeOrder.orderId}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
-                              STATUS_META[activeOrder.status].badge
-                            }`}
-                          >
-                            {STATUS_META[activeOrder.status].label}
-                          </span>
-                        </div>
-                        <div className="text-xs text-slate-500 mt-1">
-                          {PLATFORM_LABEL[activeOrder.platform]} • {activeOrder.expedisi} • Pembeli:{' '}
-                          <strong className="text-slate-800">{activeOrder.buyerName}</strong>
-                        </div>
-                      </div>
-
-                      {activeOrder.status === 'pending' && (
-                        <button
-                          type="button"
-                          onClick={() => setOverrideOpen((v) => !v)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer"
-                        >
-                          <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-                          <span>Override Supervisor</span>
-                        </button>
-                      )}
+                {/* Right: Riwayat Pemeriksaan */}
+                <section className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden flex flex-col min-h-[420px]">
+                  <div className="p-5 border-b border-slate-100">
+                    <h3 className="text-sm font-extrabold text-slate-900">Riwayat Pemeriksaan</h3>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-3">
+                      Sudah Diperiksa
                     </div>
-
-                    {activeOrder.status === 'pending' && (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          scanProductBarcode(productInput);
-                        }}
-                        className="space-y-3"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-700 text-white uppercase tracking-wider">
-                            Langkah 2
-                          </span>
-                          <label className="text-xs font-bold text-slate-900">
-                            Scan Barcode Fisik Botol Parfum (1 per 1)
-                          </label>
-                        </div>
-                        <div className="flex gap-2">
-                          <input
-                            ref={productRef}
-                            type="text"
-                            value={productInput}
-                            onChange={(e) => setProductInput(e.target.value)}
-                            placeholder="Scan barcode botol parfum atau ketik SKU..."
-                            className="flex-1 h-12 px-4 rounded-xl border border-slate-300 bg-slate-50 font-mono text-sm font-semibold text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900"
-                          />
-                          <button
-                            type="submit"
-                            className="px-5 h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer shrink-0"
-                          >
-                            Verifikasi
-                          </button>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                          <span className="text-slate-400">Simulasi botol:</span>
-                          {state.products.map((p) => (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => scanProductBarcode(p.barcode)}
-                              className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium cursor-pointer"
-                            >
-                              {p.name}
-                            </button>
-                          ))}
-                        </div>
-                      </form>
-                    )}
-
-                    {overrideOpen && activeOrder.status === 'pending' && (
-                      <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/70 space-y-2.5 text-xs">
-                        <div className="font-bold text-amber-900">
-                          Konfirmasi Manual Supervisor (Label Barcode Rusak / Buram)
-                        </div>
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            value={overrideReason}
-                            onChange={(e) => setOverrideReason(e.target.value)}
-                            placeholder="Alasan wajib (contoh: barcode botol lecet, sudah dicek fisik)"
-                            className="flex-1 px-3 py-2 rounded-lg border border-amber-300 bg-white text-slate-900"
-                          />
-                          <button
-                            type="button"
-                            disabled={!overrideReason.trim()}
-                            onClick={() => completeOrder(activeOrder, true, overrideReason.trim())}
-                            className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white font-bold cursor-pointer"
-                          >
-                            Sahkan
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="space-y-2.5">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                        Checklist Isi Paket ({activeOrder.items.length} Varian)
-                      </div>
-                      <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                        {activeOrder.items.map((it) => {
-                          const done = it.scannedQty >= it.requiredQty;
-                          const pct = Math.min(100, Math.round((it.scannedQty / it.requiredQty) * 100));
-                          return (
-                            <div
-                              key={it.id}
-                              className={`p-4 flex flex-wrap items-center justify-between gap-4 ${
-                                done ? 'bg-emerald-50/50' : 'bg-white'
-                              }`}
-                            >
-                              <div className="space-y-0.5">
-                                <div className="text-sm font-bold text-slate-900">{it.productName}</div>
-                                <div className="text-[11px] text-slate-500 font-mono">
-                                  SKU: {it.sku} • Barcode: {it.barcode}
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-4">
-                                <div className="w-28">
-                                  <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
-                                    <div
-                                      className={`h-full transition-all ${done ? 'bg-emerald-600' : 'bg-slate-900'}`}
-                                      style={{ width: `${pct}%` }}
-                                    />
-                                  </div>
-                                </div>
-                                <div
-                                  className={`px-3.5 py-1.5 rounded-lg font-mono text-sm font-extrabold tabular ${
-                                    done
-                                      ? 'bg-emerald-600 text-white'
-                                      : 'bg-slate-100 text-slate-900 border border-slate-200'
-                                  }`}
-                                >
-                                  {it.scannedQty} / {it.requiredQty}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </section>
-                ) : (
-                  <section className="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center space-y-2">
-                    <ScanBarcode className="w-8 h-8 text-slate-300 mx-auto" />
-                    <div className="text-sm font-bold text-slate-700">
-                      Belum ada resi yang aktif
-                    </div>
-                    <p className="text-xs text-slate-500 max-w-md mx-auto">
-                      Scan barcode resi pada kotak di atas, atau klik salah satu pesanan di panel <strong>Antrean Siap Verifikasi</strong> di samping.
-                    </p>
-                  </section>
-                )}
-              </div>
-
-              {/* Right: Shift Metrics + Queue */}
-              <div className="xl:col-span-4 space-y-5">
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="bg-white border border-slate-200 rounded-xl p-4">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Siap Verifikasi
-                    </div>
-                    <div className="text-2xl font-extrabold text-amber-600 tabular mt-1">
-                      {stats.pending}
-                    </div>
-                  </div>
-                  <div className="bg-white border border-slate-200 rounded-xl p-4">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Terverifikasi
-                    </div>
-                    <div className="text-2xl font-extrabold text-emerald-600 tabular mt-1">
+                    <div className="text-4xl font-extrabold text-indigo-700 tabular leading-none mt-1">
                       {stats.verified}
                     </div>
                   </div>
-                  <div className="bg-white border border-slate-200 rounded-xl p-4">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Belum Diproses
-                    </div>
-                    <div className="text-2xl font-extrabold text-slate-700 tabular mt-1">
-                      {stats.unprocessed}
-                    </div>
-                  </div>
-                  <div className="bg-white border border-slate-200 rounded-xl p-4">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Stok Parfum Jadi
-                    </div>
-                    <div className="text-2xl font-extrabold text-slate-900 tabular mt-1">
-                      {stats.totalStock}
-                    </div>
-                  </div>
-                </div>
 
-                <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-                  <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                      Antrean Siap Verifikasi
-                    </h3>
-                    <span className="text-[11px] font-semibold text-slate-400 tabular">
-                      {pendingQueue.length} resi
-                    </span>
-                  </div>
-                  <div className="divide-y divide-slate-100">
-                    {pendingQueue.length === 0 ? (
-                      <div className="p-6 text-center text-xs text-slate-400">
-                        Semua pesanan siap verifikasi sudah selesai.
-                      </div>
-                    ) : (
-                      pendingQueue.map((o) => {
-                        const selected = o.id === activeOrderId;
-                        return (
-                          <button
-                            key={o.id}
-                            type="button"
-                            onClick={() => openOrderByTracking(o.trackingNumber)}
-                            className={`w-full text-left p-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                              selected ? 'bg-slate-900 text-white' : 'hover:bg-slate-50'
-                            }`}
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="font-mono text-xs font-bold truncate">
-                                {o.trackingNumber}
-                              </div>
-                              <div
-                                className={`text-[11px] truncate ${
-                                  selected ? 'text-slate-300' : 'text-slate-500'
-                                }`}
+                  <div className="overflow-x-auto flex-1">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          <th className="py-2.5 px-4 w-10">#</th>
+                          <th className="py-2.5 px-3">Nomor Resi</th>
+                          <th className="py-2.5 px-3">SKU</th>
+                          <th className="py-2.5 px-4 text-right">Total Jumlah</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {state.orders
+                          .filter((o) => o.status === 'verified')
+                          .map((o, idx) => {
+                            const skuList = o.items.map((i) => i.sku).join(', ');
+                            const totalQty = o.items.reduce((sum, i) => sum + i.requiredQty, 0);
+                            return (
+                              <tr
+                                key={o.id}
+                                onClick={() => setActiveOrderId(o.id)}
+                                className="hover:bg-slate-50 cursor-pointer"
                               >
-                                {PLATFORM_LABEL[o.platform]} • {o.buyerName} • {o.items.reduce((a, b) => a + b.requiredQty, 0)} botol
-                              </div>
-                            </div>
-                            <ArrowRight
-                              className={`w-4 h-4 shrink-0 ${
-                                selected ? 'text-white' : 'text-slate-400'
-                              }`}
-                            />
-                          </button>
-                        );
-                      })
-                    )}
+                                <td className="py-3 px-4 text-slate-400 tabular">{idx + 1}</td>
+                                <td className="py-3 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                                  {o.trackingNumber}
+                                </td>
+                                <td className="py-3 px-3 font-mono text-slate-600 max-w-[180px] truncate">
+                                  {skuList}
+                                </td>
+                                <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 tabular">
+                                  {totalQty}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        {stats.verified === 0 && (
+                          <tr>
+                            <td colSpan={4} className="py-10 text-center text-slate-400">
+                              Belum ada pesanan yang selesai diperiksa.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
                   </div>
-                  {stats.unprocessed > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOrderStatusFilter('unprocessed');
-                        setActiveTab('orders');
-                      }}
-                      className="w-full px-4 py-2.5 bg-slate-50 hover:bg-slate-100 border-t border-slate-100 text-[11px] font-semibold text-slate-600 flex items-center justify-between cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        {stats.unprocessed} pesanan menunggu cetak resi di Gurita
-                      </span>
-                      <span className="text-slate-900">Lihat</span>
-                    </button>
-                  )}
                 </section>
               </div>
             </div>
