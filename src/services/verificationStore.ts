@@ -160,6 +160,36 @@ export async function syncInsertProduct(product: {
   return data?.id ? String(data.id) : null;
 }
 
+export async function syncUpsertProductsBulk(
+  rows: Array<{ sku: string; name: string; variant: string; barcode: string; stock: number }>,
+): Promise<{ ok: boolean; count: number; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, count: 0, error: 'Supabase belum dikonfigurasi.' };
+  }
+  if (rows.length === 0) return { ok: true, count: 0 };
+
+  const nowIso = new Date().toISOString();
+  const payload = rows.map((r) => ({
+    sku: r.sku,
+    name: r.name,
+    variant: r.variant || 'Produk Jadi',
+    barcode: r.barcode,
+    stock: r.stock,
+    initial_stock: r.stock,
+    updated_at: nowIso,
+  }));
+
+  const { error } = await supabase
+    .from('finished_products')
+    .upsert(payload, { onConflict: 'sku' });
+
+  if (error) {
+    console.error('[Supabase bulk product upsert error]', error);
+    return { ok: false, count: 0, error: error.message };
+  }
+  return { ok: true, count: rows.length };
+}
+
 function isUuid(val: string | undefined | null): boolean {
   return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 }

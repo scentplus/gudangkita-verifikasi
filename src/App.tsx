@@ -18,6 +18,7 @@ import {
   LogOut,
   Warehouse,
   RefreshCw,
+  Upload,
 } from 'lucide-react';
 import type { AppState, OrderVerification, VerificationStatus } from './types/verification';
 import { createInitialState, loadState, saveState, STORAGE_KEY } from './data/seedData';
@@ -28,7 +29,9 @@ import {
   syncInsertProduct,
   syncItemScanProgress,
   syncUpsertOrdersToCloud,
+  syncUpsertProductsBulk,
 } from './services/verificationStore';
+import { buildProductCsvTemplate, parseProductCsv } from './utils/productCsv';
 import { fetchOrdersFromPusatIntegrasi } from './services/pusatIntegrasi';
 import { playFeedback, unlockAudio } from './utils/scanAudio';
 import {
@@ -190,6 +193,77 @@ export default function App() {
   const [newName, setNewName] = useState('');
   const [newBarcode, setNewBarcode] = useState('');
   const [newStock, setNewStock] = useState('50');
+  const [importingCsv, setImportingCsv] = useState(false);
+  const [csvNotice, setCsvNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const csvInputRef = useRef<HTMLInputElement>(null);
+
+  const handleDownloadProductTemplate = () => {
+    const blob = new Blob([buildProductCsvTemplate()], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'template-stok-alokasi-gudangkita.csv';
+    a.click();
+  };
+
+  const handleImportProductsCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportingCsv(true);
+    setCsvNotice(null);
+    const text = await file.text();
+    const { rows, errors } = parseProductCsv(text);
+
+    if (rows.length === 0) {
+      setImportingCsv(false);
+      setCsvNotice({ kind: 'err', text: errors[0] || 'Tidak ada baris valid untuk diimpor.' });
+      return;
+    }
+
+    if (isSupabaseConfigured) {
+      const res = await syncUpsertProductsBulk(rows);
+      if (!res.ok) {
+        setImportingCsv(false);
+        setCsvNotice({ kind: 'err', text: `Gagal simpan CSV ke Supabase: ${res.error}` });
+        return;
+      }
+      const refreshed = await fetchCloudState();
+      if (refreshed) {
+        setState(refreshed);
+        setImportingCsv(false);
+        const skipMsg = errors.length > 0 ? ` (${errors.length} baris dilewati)` : '';
+        setCsvNotice({
+          kind: 'ok',
+          text: `${res.count} SKU berhasil diimpor & disimpan ke Supabase${skipMsg}.`,
+        });
+        return;
+      }
+    }
+
+    setState((prev) => {
+      const map = new Map(prev.products.map((p) => [p.sku.toUpperCase(), p]));
+      for (const r of rows) {
+        const existing = map.get(r.sku);
+        if (existing) {
+          map.set(r.sku, { ...existing, name: r.name, variant: r.variant, barcode: r.barcode, stock: r.stock });
+        } else {
+          map.set(r.sku, {
+            id: `prod-csv-${Date.now()}-${r.sku}`,
+            sku: r.sku,
+            name: r.name,
+            variant: r.variant,
+            barcode: r.barcode,
+            stock: r.stock,
+            initialStock: r.stock,
+          });
+        }
+      }
+      return { ...prev, products: Array.from(map.values()) };
+    });
+    setImportingCsv(false);
+    const skipMsg = errors.length > 0 ? ` (${errors.length} baris dilewati)` : '';
+    setCsvNotice({ kind: 'ok', text: `${rows.length} SKU berhasil diimpor${skipMsg}.` });
+  };
 
   const trackingRef = useRef<HTMLInputElement>(null);
   const productRef = useRef<HTMLInputElement>(null);
@@ -415,7 +489,7 @@ export default function App() {
     playFeedback('complete', soundOn);
     setBanner({
       kind: 'ok',
-      text: `SELESAI! Resi ${order.trackingNumber} terverifikasi oleh ${pic}. Stok fisik parfum jadi otomatis berkurang.`,
+      text: `SELESAI! Resi ${order.trackingNumber} terverifikasi oleh ${pic}. Stok alokasi pesanan otomatis berkurang.`,
     });
     setOverrideOpen(false);
     setOverrideReason('');
@@ -552,7 +626,7 @@ export default function App() {
     },
     {
       id: 'stock',
-      label: 'Stok Parfum Jadi',
+      label: 'Stok Alokasi Pesanan',
       icon: <Boxes className="w-4 h-4 shrink-0" />,
     },
     {
@@ -574,8 +648,8 @@ export default function App() {
       subtitle: 'Pisahkan pesanan Belum Diproses, Siap Verifikasi, Terverifikasi, dan Dibatalkan.',
     },
     stock: {
-      title: 'Stok Fisik Parfum Jadi',
-      subtitle: 'Master barcode botol parfum dan log mutasi keluar otomatis per nomor resi.',
+      title: 'Stok Alokasi Pesanan',
+      subtitle: 'Stok fisik parfum siap jual yang dialokasikan untuk pemenuhan pesanan & log mutasi keluar per resi.',
     },
     audit: {
       title: 'Riwayat & Audit Verifikasi',
@@ -1172,12 +1246,57 @@ export default function App() {
             </section>
           )}
 
-          {/* TAB 3: STOK PARFUM JADI */}
+          {/* TAB 3: STOK ALOKASI PESANAN */}
           {activeTab === 'stock' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <div className="lg:col-span-7">
                 <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-                  <h2 className="text-sm font-bold text-slate-900">Master Stok Fisik Parfum Jadi &amp; Barcode</h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-bold text-slate-900">Master Stok Alokasi Pesanan &amp; Barcode</h2>
+                    <div className="flex items-center gap-2 text-xs">
+                      <input
+                        ref={csvInputRef}
+                        type="file"
+                        accept=".csv,text/csv"
+                        onChange={handleImportProductsCsv}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleDownloadProductTemplate}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Template CSV</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={importingCsv}
+                        onClick={() => csvInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-indigo-800 font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{importingCsv ? 'Mengimpor...' : 'Import CSV'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {csvNotice && (
+                    <div
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                        csvNotice.kind === 'ok'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                      }`}
+                    >
+                      {csvNotice.kind === 'ok' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                      )}
+                      <span>{csvNotice.text}</span>
+                    </div>
+                  )}
                   <form onSubmit={handleAddProduct} className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                     <input
                       type="text"
