@@ -1,6 +1,6 @@
 import type { AppState } from '../types/verification';
 
-export const STORAGE_KEY = 'gudangkita_verifikasi_state_v1';
+export const STORAGE_KEY = 'gudangkita_verifikasi_state_v2';
 
 export function createInitialState(): AppState {
   return {
@@ -87,6 +87,26 @@ export function createInitialState(): AppState {
             sku: 'SP-SIG-50',
             productName: 'Parfum Signature 50ml',
             barcode: '8997001001029',
+            requiredQty: 1,
+            scannedQty: 0,
+          },
+        ],
+      },
+      {
+        id: 'ord-005',
+        trackingNumber: '',
+        orderId: '26122199NEW01',
+        platform: 'shopee',
+        expedisi: 'Menunggu Cetak Resi',
+        buyerName: 'Bima Wijaya',
+        status: 'unprocessed',
+        items: [
+          {
+            id: 'item-005-a',
+            productId: 'prod-925-50',
+            sku: 'SP-925-50',
+            productName: 'Parfum 925 50ml',
+            barcode: '8997001001036',
             requiredQty: 1,
             scannedQty: 0,
           },

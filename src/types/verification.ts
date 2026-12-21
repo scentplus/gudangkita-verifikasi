@@ -1,5 +1,5 @@
 export type MarketplacePlatform = 'shopee' | 'tiktok_shop' | 'tokopedia' | 'lazada' | 'whatsapp';
-export type VerificationStatus = 'pending' | 'verified' | 'cancelled';
+export type VerificationStatus = 'unprocessed' | 'pending' | 'verified' | 'cancelled';
 
 export interface FinishedProduct {
   id: string;
