@@ -17,6 +17,7 @@ import {
   UserCheck,
   LogOut,
   Warehouse,
+  RefreshCw,
 } from 'lucide-react';
 import type { AppState, OrderVerification, VerificationStatus } from './types/verification';
 import { createInitialState, loadState, saveState, STORAGE_KEY } from './data/seedData';
@@ -27,6 +28,7 @@ import {
   syncInsertProduct,
   syncItemScanProgress,
 } from './services/verificationStore';
+import { fetchOrdersFromPusatIntegrasi } from './services/pusatIntegrasi';
 import { playFeedback, unlockAudio } from './utils/scanAudio';
 import {
   LoginPage,
@@ -97,6 +99,51 @@ export default function App() {
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | VerificationStatus>('pending');
   const [orderSearch, setOrderSearch] = useState('');
   const [auditSearch, setAuditSearch] = useState('');
+  const [syncingOrders, setSyncingOrders] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const handleSyncOrders = async () => {
+    setSyncingOrders(true);
+    setSyncNotice(null);
+    const result = await fetchOrdersFromPusatIntegrasi(100);
+    setSyncingOrders(false);
+    if (!result.ok) {
+      setSyncNotice({ kind: 'err', text: result.error });
+      return;
+    }
+    const { orders: incoming, meta } = result.data;
+    setState((prev) => {
+      const existingByOrderId = new Map(prev.orders.map((o) => [`${o.platform}:${o.orderId}`, o]));
+      const nextOrders = [...prev.orders];
+      let added = 0;
+      let updated = 0;
+      for (const row of incoming) {
+        const key = `${row.platform}:${row.orderId}`;
+        const existing = existingByOrderId.get(key);
+        if (!existing) {
+          nextOrders.unshift(row);
+          added += 1;
+        } else if (existing.status !== 'verified' && existing.status !== 'cancelled') {
+          const idx = nextOrders.findIndex((o) => o.id === existing.id);
+          if (idx !== -1) {
+            nextOrders[idx] = {
+              ...existing,
+              trackingNumber: row.trackingNumber || existing.trackingNumber,
+              expedisi: row.expedisi !== '-' ? row.expedisi : existing.expedisi,
+              status: row.status,
+              items: existing.items.length > 0 ? existing.items : row.items,
+            };
+            updated += 1;
+          }
+        }
+      }
+      setSyncNotice({
+        kind: 'ok',
+        text: `Sinkronisasi selesai (${meta.from} s.d. ${meta.to}): Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount} (${added} baru, ${updated} diperbarui).`,
+      });
+      return { ...prev, orders: nextOrders };
+    });
+  };
 
   // Form tambah produk jadi
   const [newSku, setNewSku] = useState('');
@@ -965,17 +1012,45 @@ export default function App() {
                   ))}
                 </div>
 
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={orderSearch}
-                    onChange={(e) => setOrderSearch(e.target.value)}
-                    placeholder="Cari resi / order / pembeli..."
-                    className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs w-56"
-                  />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={syncingOrders}
+                    onClick={handleSyncOrders}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-xs font-semibold text-indigo-800 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncingOrders ? 'animate-spin' : ''}`} />
+                    <span>{syncingOrders ? 'Menarik...' : 'Tarik Pesanan'}</span>
+                  </button>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={orderSearch}
+                      onChange={(e) => setOrderSearch(e.target.value)}
+                      placeholder="Cari resi / order / pembeli..."
+                      className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs w-56"
+                    />
+                  </div>
                 </div>
               </div>
+
+              {syncNotice && (
+                <div
+                  className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                    syncNotice.kind === 'ok'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  {syncNotice.kind === 'ok' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                  )}
+                  <span>{syncNotice.text}</span>
+                </div>
+              )}
 
               <div className="border border-slate-200 rounded-xl overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">

@@ -1,0 +1,186 @@
+const BASE_URL = 'https://integrasi-pusat.vercel.app/data/v1';
+
+interface ApiReq {
+  method?: string;
+  query?: Record<string, string | string[] | undefined>;
+}
+
+interface ApiRes {
+  setHeader: (name: string, value: string) => void;
+  status: (code: number) => ApiRes;
+  json: (body: unknown) => void;
+}
+
+interface RawOrderItem {
+  sku?: string;
+  name?: string;
+  variation?: string;
+  qty?: number;
+}
+
+interface RawShopeeOrder {
+  order_sn?: string;
+  status?: string;
+  buyer_username?: string | null;
+  shipping_carrier?: string | null;
+  tracking_number?: string | null;
+  items?: RawOrderItem[] | null;
+}
+
+interface RawTiktokOrder {
+  order_id?: string;
+  status?: string;
+  shipping_provider?: string | null;
+  tracking_number?: string | null;
+  items?: RawOrderItem[] | null;
+}
+
+function wibDateStr(daysAgo = 0): string {
+  const d = new Date(Date.now() - daysAgo * 86_400_000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
+function getParam(req: ApiReq, key: string): string {
+  const raw = req.query?.[key];
+  if (Array.isArray(raw)) return raw[0] ?? '';
+  return raw ?? '';
+}
+
+function mapStatus(rawStatus: string | undefined, trackingNumber: string): 'unprocessed' | 'pending' | 'cancelled' {
+  const upper = (rawStatus || '').toUpperCase();
+  if (upper.includes('CANCEL') || upper.includes('BATAL')) {
+    return 'cancelled';
+  }
+  if (!trackingNumber.trim()) {
+    return 'unprocessed';
+  }
+  return 'pending';
+}
+
+function normalizeItems(orderKey: string, items: RawOrderItem[] | null | undefined) {
+  const list = Array.isArray(items) ? items : [];
+  return list.map((it, idx) => {
+    const sku = (it.sku || `UNMAPPED-${idx + 1}`).trim().toUpperCase();
+    const label = [it.name || sku, it.variation || ''].filter(Boolean).join(' — ');
+    return {
+      id: `pi-item-${orderKey}-${idx}`,
+      productId: '',
+      sku,
+      productName: label,
+      barcode: sku,
+      requiredQty: Math.max(1, Number(it.qty) || 1),
+      scannedQty: 0,
+    };
+  });
+}
+
+async function fetchPlatform(path: string, apiKey: string): Promise<{ ok: boolean; status: number; data: unknown[]; error?: string }> {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method: 'GET',
+    headers: {
+      'x-api-key': apiKey,
+      Accept: 'application/json',
+    },
+  });
+  const json = (await res.json().catch(() => null)) as { data?: unknown[]; error?: string } | null;
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      data: [],
+      error: json?.error || `HTTP ${res.status}`,
+    };
+  }
+  return {
+    ok: true,
+    status: res.status,
+    data: Array.isArray(json?.data) ? json.data : [],
+  };
+}
+
+export default async function handler(req: ApiReq, res: ApiRes) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET') {
+    return res.status(405).json({ error: 'Metode tidak diizinkan. Endpoint ini read-only (GET).' });
+  }
+
+  const apiKey = process.env.PUSAT_INTEGRASI_API_KEY?.trim() || '';
+  if (!apiKey) {
+    return res.status(503).json({
+      configured: false,
+      error: 'Environment variable PUSAT_INTEGRASI_API_KEY belum dipasang di server.',
+    });
+  }
+
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(getParam(req, 'from')) ? getParam(req, 'from') : wibDateStr(2);
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(getParam(req, 'to')) ? getParam(req, 'to') : wibDateStr(0);
+  const limitNum = Math.min(Math.max(Number(getParam(req, 'limit')) || 100, 1), 200);
+  const qs = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&limit=${limitNum}`;
+
+  try {
+    const [shopeeRes, tiktokRes] = await Promise.all([
+      fetchPlatform(`/seller/orders/shopee?${qs}`, apiKey),
+      fetchPlatform(`/seller/orders/tiktok?${qs}`, apiKey),
+    ]);
+
+    if (!shopeeRes.ok && !tiktokRes.ok) {
+      return res.status(shopeeRes.status === 401 || tiktokRes.status === 401 ? 401 : 502).json({
+        configured: true,
+        error: `Gagal membaca Pusat Integrasi (Shopee: ${shopeeRes.error}, TikTok: ${tiktokRes.error})`,
+      });
+    }
+
+    const shopeeOrders = (shopeeRes.data as RawShopeeOrder[]).map((o) => {
+      const orderId = String(o.order_sn || '').trim();
+      const tracking = String(o.tracking_number || '').trim();
+      return {
+        id: `pi-shopee-${orderId}`,
+        trackingNumber: tracking,
+        orderId,
+        platform: 'shopee',
+        expedisi: o.shipping_carrier || '-',
+        buyerName: o.buyer_username || 'Pembeli Shopee',
+        status: mapStatus(o.status, tracking),
+        items: normalizeItems(`sp-${orderId}`, o.items),
+      };
+    });
+
+    const tiktokOrders = (tiktokRes.data as RawTiktokOrder[]).map((o) => {
+      const orderId = String(o.order_id || '').trim();
+      const tracking = String(o.tracking_number || '').trim();
+      return {
+        id: `pi-tiktok-${orderId}`,
+        trackingNumber: tracking,
+        orderId,
+        platform: 'tiktok_shop',
+        expedisi: o.shipping_provider || '-',
+        buyerName: 'Pembeli TikTok',
+        status: mapStatus(o.status, tracking),
+        items: normalizeItems(`tt-${orderId}`, o.items),
+      };
+    });
+
+    const merged = [...shopeeOrders, ...tiktokOrders].filter((o) => o.orderId.length > 0);
+
+    return res.status(200).json({
+      configured: true,
+      orders: merged,
+      meta: {
+        from,
+        to,
+        shopeeCount: shopeeOrders.length,
+        tiktokCount: tiktokOrders.length,
+        shopeeError: shopeeRes.ok ? null : shopeeRes.error,
+        tiktokError: tiktokRes.ok ? null : tiktokRes.error,
+      },
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Kesalahan jaringan ke Pusat Integrasi';
+    return res.status(502).json({ configured: true, error: message });
+  }
+}
