@@ -7,16 +7,25 @@ export interface PusatIntegrasiSyncResult {
     to: string;
     shopeeCount: number;
     tiktokCount: number;
+    shopeeTotal?: number;
+    tiktokTotal?: number;
+    truncated?: boolean;
     shopeeError?: string | null;
     tiktokError?: string | null;
   };
 }
 
-export async function fetchOrdersFromPusatIntegrasi(
-  limit = 100,
-): Promise<{ ok: true; data: PusatIntegrasiSyncResult } | { ok: false; error: string }> {
+export async function fetchOrdersFromPusatIntegrasi(options?: {
+  from?: string;
+  to?: string;
+  limit?: number;
+}): Promise<{ ok: true; data: PusatIntegrasiSyncResult } | { ok: false; error: string }> {
   try {
-    const res = await fetch(`/api/orders?limit=${limit}`, {
+    const params = new URLSearchParams();
+    if (options?.from) params.set('from', options.from);
+    if (options?.to) params.set('to', options.to);
+    params.set('limit', String(options?.limit ?? 200));
+    const res = await fetch(`/api/orders?${params.toString()}`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
     });

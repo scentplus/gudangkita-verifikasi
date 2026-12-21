@@ -79,28 +79,54 @@ function normalizeItems(orderKey: string, items: RawOrderItem[] | null | undefin
   });
 }
 
-async function fetchPlatform(path: string, apiKey: string): Promise<{ ok: boolean; status: number; data: unknown[]; error?: string }> {
-  const res = await fetch(`${BASE_URL}${path}`, {
-    method: 'GET',
-    headers: {
-      'x-api-key': apiKey,
-      Accept: 'application/json',
-    },
-  });
-  const json = (await res.json().catch(() => null)) as { data?: unknown[]; error?: string } | null;
-  if (!res.ok) {
-    return {
-      ok: false,
-      status: res.status,
-      data: [],
-      error: json?.error || `HTTP ${res.status}`,
-    };
+async function fetchPlatformAll(
+  basePath: string,
+  from: string,
+  to: string,
+  pageSize: number,
+  maxPages: number,
+  apiKey: string,
+): Promise<{ ok: boolean; status: number; data: unknown[]; total: number; truncated: boolean; error?: string }> {
+  const collected: unknown[] = [];
+  let total = 0;
+  let truncated = false;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const offset = page * pageSize;
+    const qs = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&limit=${pageSize}&offset=${offset}`;
+    const res = await fetch(`${BASE_URL}${basePath}?${qs}`, {
+      method: 'GET',
+      headers: {
+        'x-api-key': apiKey,
+        Accept: 'application/json',
+      },
+    });
+    const json = (await res.json().catch(() => null)) as { data?: unknown[]; total?: number; error?: string } | null;
+    if (!res.ok) {
+      if (page === 0) {
+        return {
+          ok: false,
+          status: res.status,
+          data: [],
+          total: 0,
+          truncated: false,
+          error: json?.error || `HTTP ${res.status}`,
+        };
+      }
+      truncated = true;
+      break;
+    }
+
+    const batch = Array.isArray(json?.data) ? json.data : [];
+    total = Number(json?.total ?? total) || total;
+    collected.push(...batch);
+
+    if (batch.length < pageSize) break;
+    if (total > 0 && collected.length >= total) break;
+    if (page === maxPages - 1) truncated = true;
   }
-  return {
-    ok: true,
-    status: res.status,
-    data: Array.isArray(json?.data) ? json.data : [],
-  };
+
+  return { ok: true, status: 200, data: collected, total, truncated };
 }
 
 export default async function handler(req: ApiReq, res: ApiRes) {
@@ -119,13 +145,17 @@ export default async function handler(req: ApiReq, res: ApiRes) {
 
   const from = /^\d{4}-\d{2}-\d{2}$/.test(getParam(req, 'from')) ? getParam(req, 'from') : wibDateStr(2);
   const to = /^\d{4}-\d{2}-\d{2}$/.test(getParam(req, 'to')) ? getParam(req, 'to') : wibDateStr(0);
-  const limitNum = Math.min(Math.max(Number(getParam(req, 'limit')) || 100, 1), 200);
-  const qs = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&limit=${limitNum}`;
+  if (to < from) {
+    return res.status(400).json({ configured: true, error: 'Tanggal akhir tidak boleh lebih kecil dari tanggal awal.' });
+  }
+
+  const pageSize = Math.min(Math.max(Number(getParam(req, 'limit')) || 200, 1), 200);
+  const maxPages = Math.min(Math.max(Number(getParam(req, 'maxPages')) || 5, 1), 5);
 
   try {
     const [shopeeRes, tiktokRes] = await Promise.all([
-      fetchPlatform(`/seller/orders/shopee?${qs}`, apiKey),
-      fetchPlatform(`/seller/orders/tiktok?${qs}`, apiKey),
+      fetchPlatformAll('/seller/orders/shopee', from, to, pageSize, maxPages, apiKey),
+      fetchPlatformAll('/seller/orders/tiktok', from, to, pageSize, maxPages, apiKey),
     ]);
 
     if (!shopeeRes.ok && !tiktokRes.ok) {
@@ -175,6 +205,9 @@ export default async function handler(req: ApiReq, res: ApiRes) {
         to,
         shopeeCount: shopeeOrders.length,
         tiktokCount: tiktokOrders.length,
+        shopeeTotal: shopeeRes.total,
+        tiktokTotal: tiktokRes.total,
+        truncated: shopeeRes.truncated || tiktokRes.truncated,
         shopeeError: shopeeRes.ok ? null : shopeeRes.error,
         tiktokError: tiktokRes.ok ? null : tiktokRes.error,
       },

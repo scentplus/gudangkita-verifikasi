@@ -21,6 +21,7 @@ import {
   Upload,
   Layers,
   Trash2,
+  Printer,
 } from 'lucide-react';
 import type { AppState, BundleComponent, OrderVerification, VerificationStatus } from './types/verification';
 import { createInitialState, loadState, saveState, STORAGE_KEY } from './data/seedData';
@@ -91,6 +92,16 @@ function nowWibLabel(): string {
   );
 }
 
+function wibYmd(daysAgo = 0): string {
+  const d = new Date(Date.now() - daysAgo * 86_400_000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
 export default function App() {
   const [session, setSession] = useState<AuthSession | null>(() => loadAuthSession());
   const [state, setState] = useState<AppState>(() => loadState());
@@ -108,21 +119,34 @@ export default function App() {
 
   // Filter Daftar Pesanan & Audit
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | VerificationStatus>('pending');
+  const [orderPlatformFilter, setOrderPlatformFilter] = useState<string>('all');
+  const [orderExpedisiFilter, setOrderExpedisiFilter] = useState<string>('all');
   const [orderSearch, setOrderSearch] = useState('');
+  const [auditPlatformFilter, setAuditPlatformFilter] = useState<string>('all');
+  const [auditExpedisiFilter, setAuditExpedisiFilter] = useState<string>('all');
   const [auditSearch, setAuditSearch] = useState('');
+  const [syncFromDate, setSyncFromDate] = useState<string>(() => wibYmd(2));
+  const [syncToDate, setSyncToDate] = useState<string>(() => wibYmd(0));
   const [syncingOrders, setSyncingOrders] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const handleSyncOrders = async () => {
     setSyncingOrders(true);
     setSyncNotice(null);
-    const result = await fetchOrdersFromPusatIntegrasi(100);
+    const result = await fetchOrdersFromPusatIntegrasi({
+      from: syncFromDate,
+      to: syncToDate,
+      limit: 200,
+    });
     if (!result.ok) {
       setSyncingOrders(false);
       setSyncNotice({ kind: 'err', text: result.error });
       return;
     }
     const { orders: incoming, meta } = result.data;
+    const truncNote = meta.truncated
+      ? ' (sebagian halaman terpotong batas 1.000 order/platform — persempit rentang tanggal)'
+      : '';
 
     let cloudNote = '';
     if (isSupabaseConfigured) {
@@ -134,7 +158,7 @@ export default function App() {
           setSyncingOrders(false);
           setSyncNotice({
             kind: 'ok',
-            text: `Sinkronisasi & simpan ke Supabase selesai (${meta.from} s.d. ${meta.to}): Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount} (${cloudRes.saved} tersimpan, ${cloudRes.skippedLocked} dilewati karena sudah final).`,
+            text: `Sinkronisasi & simpan ke Supabase selesai (${meta.from} s.d. ${meta.to}): Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount} (${cloudRes.saved} tersimpan, ${cloudRes.skippedLocked} dilewati karena sudah final).${truncNote}`,
           });
           return;
         }
@@ -511,10 +535,21 @@ export default function App() {
     return { byId, totalAllocated, totalAvailable };
   }, [state.orders, state.products, state.bundles]);
 
+  const expedisiOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const o of state.orders) {
+      const exp = (o.expedisi || '').trim();
+      if (exp && exp !== '-') set.add(exp);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [state.orders]);
+
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     return state.orders.filter((o) => {
       if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) return false;
+      if (orderPlatformFilter !== 'all' && o.platform !== orderPlatformFilter) return false;
+      if (orderExpedisiFilter !== 'all' && (o.expedisi || '-') !== orderExpedisiFilter) return false;
       if (!q) return true;
       return (
         o.trackingNumber.toLowerCase().includes(q) ||
@@ -523,12 +558,14 @@ export default function App() {
         (o.verifiedBy || '').toLowerCase().includes(q)
       );
     });
-  }, [state.orders, orderStatusFilter, orderSearch]);
+  }, [state.orders, orderStatusFilter, orderPlatformFilter, orderExpedisiFilter, orderSearch]);
 
   const filteredAudit = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
     return state.orders.filter((o) => {
       if (o.status !== 'verified' && o.status !== 'cancelled') return false;
+      if (auditPlatformFilter !== 'all' && o.platform !== auditPlatformFilter) return false;
+      if (auditExpedisiFilter !== 'all' && (o.expedisi || '-') !== auditExpedisiFilter) return false;
       if (!q) return true;
       return (
         o.trackingNumber.toLowerCase().includes(q) ||
@@ -537,7 +574,17 @@ export default function App() {
         (o.verifiedBy || '').toLowerCase().includes(q)
       );
     });
-  }, [state.orders, auditSearch]);
+  }, [state.orders, auditPlatformFilter, auditExpedisiFilter, auditSearch]);
+
+  const manifestStats = useMemo(() => {
+    const verifiedRows = filteredAudit.filter((o) => o.status === 'verified');
+    const totalPackages = verifiedRows.length;
+    const totalUnits = verifiedRows.reduce(
+      (sum, o) => sum + o.items.reduce((s, it) => s + Math.max(0, it.requiredQty), 0),
+      0,
+    );
+    return { totalPackages, totalUnits };
+  }, [filteredAudit]);
 
   const handleLogout = () => {
     clearAuthSession();
@@ -801,14 +848,15 @@ export default function App() {
   };
 
   const handleExportCsv = () => {
-    const headers = ['No_Resi', 'Order_ID', 'Platform', 'Ekspedisi', 'Pembeli', 'Status', 'Admin', 'Waktu_Verifikasi'];
-    const rows = state.orders.map((o) => [
+    const headers = ['No_Resi', 'Order_ID', 'Platform', 'Ekspedisi', 'Pembeli', 'Status', 'Total_Unit', 'Admin', 'Waktu_Verifikasi'];
+    const rows = filteredAudit.map((o) => [
       o.trackingNumber || '-',
       o.orderId,
       PLATFORM_LABEL[o.platform] || o.platform,
       o.expedisi,
       o.buyerName,
       STATUS_META[o.status].label,
+      o.items.reduce((sum, it) => sum + Math.max(0, it.requiredQty), 0),
       o.verifiedBy || '-',
       o.verifiedAt || '-',
     ]);
@@ -816,7 +864,7 @@ export default function App() {
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `verifikasi-gudangkita-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `manifest-gudangkita-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
   };
 
@@ -1348,15 +1396,59 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <input
+                      type="date"
+                      value={syncFromDate}
+                      onChange={(e) => setSyncFromDate(e.target.value)}
+                      aria-label="Tanggal awal"
+                      className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
+                    />
+                    <span className="text-slate-400">s.d.</span>
+                    <input
+                      type="date"
+                      value={syncToDate}
+                      onChange={(e) => setSyncToDate(e.target.value)}
+                      aria-label="Tanggal akhir"
+                      className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
+                    />
+                  </div>
                   <button
                     type="button"
                     disabled={syncingOrders}
                     onClick={handleSyncOrders}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-xs font-semibold text-indigo-800 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-xs font-semibold text-indigo-800 cursor-pointer whitespace-nowrap"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncingOrders ? 'animate-spin' : ''}`} />
                     <span>{syncingOrders ? 'Menarik...' : 'Tarik Pesanan'}</span>
                   </button>
+                  <select
+                    value={orderPlatformFilter}
+                    onChange={(e) => setOrderPlatformFilter(e.target.value)}
+                    aria-label="Filter platform"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                  >
+                    <option value="all">Semua Platform</option>
+                    <option value="shopee">Shopee</option>
+                    <option value="tiktok_shop">TikTok Shop</option>
+                    <option value="tokopedia">Tokopedia</option>
+                    <option value="lazada">Lazada</option>
+                    <option value="whatsapp">WhatsApp</option>
+                  </select>
+                  <select
+                    value={orderExpedisiFilter}
+                    onChange={(e) => setOrderExpedisiFilter(e.target.value)}
+                    aria-label="Filter ekspedisi"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                  >
+                    <option value="all">Semua Ekspedisi</option>
+                    <option value="-">Kurir marketplace (-)</option>
+                    {expedisiOptions.map((exp) => (
+                      <option key={exp} value={exp}>
+                        {exp}
+                      </option>
+                    ))}
+                  </select>
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
@@ -1364,7 +1456,7 @@ export default function App() {
                       value={orderSearch}
                       onChange={(e) => setOrderSearch(e.target.value)}
                       placeholder="Cari resi / order / pembeli..."
-                      className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs w-56"
+                      className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs w-52"
                     />
                   </div>
                 </div>
@@ -1829,28 +1921,113 @@ export default function App() {
             </div>
           )}
 
-          {/* TAB 4: RIWAYAT & AUDIT */}
+          {/* TAB 4: RIWAYAT & AUDIT / MANIFEST SERAH TERIMA KURIR */}
           {activeTab === 'audit' && (
             <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={auditSearch}
-                    onChange={(e) => setAuditSearch(e.target.value)}
-                    placeholder="Cari resi / pembeli / admin..."
-                    className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs w-64"
-                  />
+              {/* Printable Manifest Header */}
+              <div className="hidden print-only border-b border-slate-300 pb-3 mb-3">
+                <div className="text-lg font-extrabold text-slate-900">
+                  Manifest Serah Terima Kurir — GudangKita
                 </div>
-                <button
-                  type="button"
-                  onClick={handleExportCsv}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Ekspor CSV</span>
-                </button>
+                <div className="text-xs text-slate-600 mt-1">
+                  Dicetak: {nowWibLabel()} • Platform: {auditPlatformFilter === 'all' ? 'Semua' : PLATFORM_LABEL[auditPlatformFilter] || auditPlatformFilter} • Ekspedisi: {auditExpedisiFilter === 'all' ? 'Semua' : auditExpedisiFilter} • Total Paket Terverifikasi: {manifestStats.totalPackages} ({manifestStats.totalUnits} unit)
+                </div>
+              </div>
+
+              {/* Manifest Summary Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 no-print">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 px-4 py-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                    Paket Siap Serah Terima
+                  </div>
+                  <div className="text-xl font-extrabold text-emerald-800 tabular mt-0.5">
+                    {manifestStats.totalPackages}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Total Botol / Unit
+                  </div>
+                  <div className="text-xl font-extrabold text-slate-900 tabular mt-0.5">
+                    {manifestStats.totalUnits}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Filter Platform
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 mt-1 truncate">
+                    {auditPlatformFilter === 'all' ? 'Semua Platform' : PLATFORM_LABEL[auditPlatformFilter] || auditPlatformFilter}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Filter Ekspedisi
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 mt-1 truncate">
+                    {auditExpedisiFilter === 'all' ? 'Semua Ekspedisi' : auditExpedisiFilter}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 no-print">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={auditPlatformFilter}
+                    onChange={(e) => setAuditPlatformFilter(e.target.value)}
+                    aria-label="Filter platform manifest"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                  >
+                    <option value="all">Semua Platform</option>
+                    <option value="shopee">Shopee</option>
+                    <option value="tiktok_shop">TikTok Shop</option>
+                    <option value="tokopedia">Tokopedia</option>
+                    <option value="lazada">Lazada</option>
+                    <option value="whatsapp">WhatsApp</option>
+                  </select>
+                  <select
+                    value={auditExpedisiFilter}
+                    onChange={(e) => setAuditExpedisiFilter(e.target.value)}
+                    aria-label="Filter ekspedisi manifest"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                  >
+                    <option value="all">Semua Ekspedisi</option>
+                    <option value="-">Kurir marketplace (-)</option>
+                    {expedisiOptions.map((exp) => (
+                      <option key={exp} value={exp}>
+                        {exp}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={auditSearch}
+                      onChange={(e) => setAuditSearch(e.target.value)}
+                      placeholder="Cari resi / pembeli / admin..."
+                      className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs w-56"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Cetak Manifest</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Ekspor CSV</span>
+                  </button>
+                </div>
               </div>
 
               <div className="border border-slate-200 rounded-xl overflow-x-auto">
@@ -1899,6 +2076,18 @@ export default function App() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+
+              {/* Printable Signature Block */}
+              <div className="hidden print-only pt-10 grid grid-cols-2 gap-12 text-xs text-slate-700">
+                <div className="text-center">
+                  <div className="mb-16 font-semibold">Diserahkan oleh (Admin Gudang)</div>
+                  <div className="border-t border-slate-400 pt-1">( {adminName || '_______________'} )</div>
+                </div>
+                <div className="text-center">
+                  <div className="mb-16 font-semibold">Diterima oleh (Kurir Ekspedisi)</div>
+                  <div className="border-t border-slate-400 pt-1">( ___________________ )</div>
+                </div>
               </div>
             </section>
           )}
