@@ -7,6 +7,7 @@ export interface PusatIntegrasiSyncResult {
     to: string;
     shopeeCount: number;
     tiktokCount: number;
+    skippedShipped?: number;
     shopeeTotal?: number;
     tiktokTotal?: number;
     truncated?: boolean;

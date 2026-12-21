@@ -144,6 +144,10 @@ export default function App() {
       return;
     }
     const { orders: incoming, meta } = result.data;
+    const shippedNote =
+      (meta.skippedShipped ?? 0) > 0
+        ? `, ${meta.skippedShipped} sudah terkirim/selesai dilewati`
+        : '';
     const truncNote = meta.truncated
       ? ' (sebagian halaman terpotong batas 1.000 order/platform — persempit rentang tanggal)'
       : '';
@@ -158,7 +162,7 @@ export default function App() {
           setSyncingOrders(false);
           setSyncNotice({
             kind: 'ok',
-            text: `Sinkronisasi & simpan ke Supabase selesai (${meta.from} s.d. ${meta.to}): Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount} (${cloudRes.saved} tersimpan, ${cloudRes.skippedLocked} dilewati karena sudah final).${truncNote}`,
+            text: `Sinkronisasi & simpan ke Supabase selesai (${meta.from} s.d. ${meta.to}): Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount} (${cloudRes.saved} tersimpan, ${cloudRes.skippedLocked} final dilewati${shippedNote}).${truncNote}`,
           });
           return;
         }

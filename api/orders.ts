@@ -51,10 +51,32 @@ function getParam(req: ApiReq, key: string): string {
   return raw ?? '';
 }
 
-function mapStatus(rawStatus: string | undefined, trackingNumber: string): 'unprocessed' | 'pending' | 'cancelled' {
-  const upper = (rawStatus || '').toUpperCase();
-  if (upper.includes('CANCEL') || upper.includes('BATAL')) {
+const SKIP_SHIPPED_STATUSES = new Set([
+  'SHIPPED',
+  'TO_CONFIRM_RECEIVE',
+  'COMPLETED',
+  'IN_TRANSIT',
+  'DELIVERED',
+  'TO_RETURN',
+  'PARTIALLY_SHIPPING',
+]);
+
+function mapStatus(
+  rawStatus: string | undefined,
+  trackingNumber: string,
+): 'unprocessed' | 'pending' | 'cancelled' | 'skip_shipped' {
+  const upper = (rawStatus || '').trim().toUpperCase();
+  if (upper.includes('CANCEL') || upper.includes('BATAL') || upper === 'FAILED' || upper === 'ERROR') {
     return 'cancelled';
+  }
+  if (SKIP_SHIPPED_STATUSES.has(upper)) {
+    return 'skip_shipped';
+  }
+  if (upper === 'PROCESSED' || upper === 'AWAITING_COLLECTION') {
+    return 'pending';
+  }
+  if (upper === 'UNPAID' || upper === 'ON_HOLD') {
+    return 'unprocessed';
   }
   if (!trackingNumber.trim()) {
     return 'unprocessed';
@@ -165,34 +187,46 @@ export default async function handler(req: ApiReq, res: ApiRes) {
       });
     }
 
-    const shopeeOrders = (shopeeRes.data as RawShopeeOrder[]).map((o) => {
+    let skippedShipped = 0;
+
+    const shopeeOrders = (shopeeRes.data as RawShopeeOrder[]).flatMap((o) => {
       const orderId = String(o.order_sn || '').trim();
       const tracking = String(o.tracking_number || '').trim();
-      return {
+      const status = mapStatus(o.status, tracking);
+      if (status === 'skip_shipped') {
+        skippedShipped += 1;
+        return [];
+      }
+      return [{
         id: `pi-shopee-${orderId}`,
         trackingNumber: tracking,
         orderId,
         platform: 'shopee',
         expedisi: o.shipping_carrier || '-',
         buyerName: o.buyer_username || 'Pembeli Shopee',
-        status: mapStatus(o.status, tracking),
+        status,
         items: normalizeItems(`sp-${orderId}`, o.items),
-      };
+      }];
     });
 
-    const tiktokOrders = (tiktokRes.data as RawTiktokOrder[]).map((o) => {
+    const tiktokOrders = (tiktokRes.data as RawTiktokOrder[]).flatMap((o) => {
       const orderId = String(o.order_id || '').trim();
       const tracking = String(o.tracking_number || '').trim();
-      return {
+      const status = mapStatus(o.status, tracking);
+      if (status === 'skip_shipped') {
+        skippedShipped += 1;
+        return [];
+      }
+      return [{
         id: `pi-tiktok-${orderId}`,
         trackingNumber: tracking,
         orderId,
         platform: 'tiktok_shop',
         expedisi: o.shipping_provider || '-',
         buyerName: 'Pembeli TikTok',
-        status: mapStatus(o.status, tracking),
+        status,
         items: normalizeItems(`tt-${orderId}`, o.items),
-      };
+      }];
     });
 
     const rawMerged = [...shopeeOrders, ...tiktokOrders].filter((o) => o.orderId.length > 0);
@@ -212,6 +246,7 @@ export default async function handler(req: ApiReq, res: ApiRes) {
         to,
         shopeeCount: shopeeOrders.length,
         tiktokCount: tiktokOrders.length,
+        skippedShipped,
         shopeeTotal: shopeeRes.total,
         tiktokTotal: tiktokRes.total,
         truncated: shopeeRes.truncated || tiktokRes.truncated,
