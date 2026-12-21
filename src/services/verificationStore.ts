@@ -31,7 +31,7 @@ export async function fetchCloudState(): Promise<AppState | null> {
 
   const [prodRes, ordRes, itemRes, mutRes, bundleRes] = await Promise.all([
     supabase.from('finished_products').select('*').order('created_at', { ascending: false }),
-    supabase.from('order_verifications').select('*').order('created_at', { ascending: false }).limit(200),
+    supabase.from('order_verifications').select('*').order('created_at', { ascending: false }).limit(1000),
     supabase.from('order_verification_items').select('*'),
     supabase.from('finished_stock_mutations').select('*').order('created_at', { ascending: false }).limit(100),
     supabase.from('bundle_components').select('*').order('bundle_sku', { ascending: true }),
@@ -245,9 +245,14 @@ export async function syncUpsertOrdersToCloud(
   let skippedLocked = 0;
   const nowIso = new Date().toISOString();
 
-  // Upsert header pesanan yang belum dikunci (verified/cancelled)
+  // Deduplikasi & skip pesanan yang sudah dikunci (verified/cancelled) di DB
+  // (mencegah error Postgres "ON CONFLICT DO UPDATE cannot affect row a second time")
+  const seenBatchKeys = new Set<string>();
   const toUpsert = incoming.filter((o) => {
-    const existing = existingMap.get(`${o.platform}:${o.orderId}`);
+    const key = `${o.platform}:${o.orderId}`;
+    if (seenBatchKeys.has(key)) return false;
+    seenBatchKeys.add(key);
+    const existing = existingMap.get(key);
     if (existing && (existing.status === 'verified' || existing.status === 'cancelled')) {
       skippedLocked += 1;
       return false;

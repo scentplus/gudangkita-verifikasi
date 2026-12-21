@@ -195,7 +195,14 @@ export default async function handler(req: ApiReq, res: ApiRes) {
       };
     });
 
-    const merged = [...shopeeOrders, ...tiktokOrders].filter((o) => o.orderId.length > 0);
+    const rawMerged = [...shopeeOrders, ...tiktokOrders].filter((o) => o.orderId.length > 0);
+    const seenKeys = new Set<string>();
+    const merged = rawMerged.filter((o) => {
+      const key = `${o.platform}:${o.orderId}`;
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
+      return true;
+    });
 
     return res.status(200).json({
       configured: true,
