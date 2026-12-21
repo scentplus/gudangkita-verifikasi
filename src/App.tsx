@@ -113,6 +113,17 @@ export default function App() {
     }
     const { orders: incoming, meta } = result.data;
     setState((prev) => {
+      const productByCode = new Map<string, (typeof prev.products)[number]>();
+      for (const p of prev.products) {
+        productByCode.set(p.sku.toUpperCase(), p);
+        productByCode.set(p.barcode.toUpperCase(), p);
+      }
+      const matchItems = (items: OrderVerification['items']) =>
+        items.map((it) => {
+          const hit = productByCode.get(it.sku.toUpperCase()) || productByCode.get(it.barcode.toUpperCase());
+          return hit ? { ...it, productId: hit.id, barcode: hit.barcode } : it;
+        });
+
       const existingByOrderId = new Map(prev.orders.map((o) => [`${o.platform}:${o.orderId}`, o]));
       const nextOrders = [...prev.orders];
       let added = 0;
@@ -120,8 +131,9 @@ export default function App() {
       for (const row of incoming) {
         const key = `${row.platform}:${row.orderId}`;
         const existing = existingByOrderId.get(key);
+        const mappedItems = matchItems(row.items);
         if (!existing) {
-          nextOrders.unshift(row);
+          nextOrders.unshift({ ...row, items: mappedItems });
           added += 1;
         } else if (existing.status !== 'verified' && existing.status !== 'cancelled') {
           const idx = nextOrders.findIndex((o) => o.id === existing.id);
@@ -131,7 +143,7 @@ export default function App() {
               trackingNumber: row.trackingNumber || existing.trackingNumber,
               expedisi: row.expedisi !== '-' ? row.expedisi : existing.expedisi,
               status: row.status,
-              items: existing.items.length > 0 ? existing.items : row.items,
+              items: existing.items.length > 0 ? matchItems(existing.items) : mappedItems,
             };
             updated += 1;
           }
@@ -1055,10 +1067,10 @@ export default function App() {
               <div className="border border-slate-200 rounded-xl overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 whitespace-nowrap">
                       <th className="py-3 px-4">No. Resi &amp; Order</th>
                       <th className="py-3 px-4">Platform &amp; Ekspedisi</th>
-                      <th className="py-3 px-4">Isi Paket</th>
+                      <th className="py-3 px-4 min-w-[240px]">Isi Paket</th>
                       <th className="py-3 px-4">Status</th>
                       <th className="py-3 px-4 text-right">Aksi</th>
                     </tr>
@@ -1072,8 +1084,8 @@ export default function App() {
                       </tr>
                     ) : (
                       filteredOrders.map((o) => (
-                        <tr key={o.id} className="hover:bg-slate-50/70">
-                          <td className="py-3.5 px-4">
+                        <tr key={o.id} className="hover:bg-slate-50/70 align-middle">
+                          <td className="py-3.5 px-4 whitespace-nowrap">
                             <div className="font-mono font-bold text-slate-900">
                               {o.trackingNumber || 'Belum ada resi'}
                             </div>
@@ -1081,39 +1093,46 @@ export default function App() {
                               {o.buyerName} • <span className="font-mono">{o.orderId}</span>
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 text-slate-700">
+                          <td className="py-3.5 px-4 text-slate-700 whitespace-nowrap">
                             <div className="font-medium">{PLATFORM_LABEL[o.platform]}</div>
-                            <div className="text-[11px] text-slate-500">{o.expedisi}</div>
+                            <div className={`text-[11px] ${o.expedisi === '-' ? 'text-slate-400' : 'text-slate-500'}`}>
+                              {o.expedisi === '-' ? 'Kurir marketplace' : o.expedisi}
+                            </div>
                           </td>
-                          <td className="py-3.5 px-4 text-slate-700">
-                            {o.items.map((it) => (
-                              <div key={it.id} className="tabular">
-                                {it.productName} ({it.scannedQty}/{it.requiredQty})
-                              </div>
-                            ))}
+                          <td className="py-3.5 px-4 text-slate-700 min-w-[240px] max-w-[360px]">
+                            <div className="space-y-1">
+                              {o.items.map((it) => (
+                                <div key={it.id} className="tabular leading-snug line-clamp-2">
+                                  <span className="font-medium text-slate-800">{it.productName}</span>{' '}
+                                  <span className="font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                                    ({it.scannedQty}/{it.requiredQty})
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
                           </td>
-                          <td className="py-3.5 px-4">
+                          <td className="py-3.5 px-4 whitespace-nowrap">
                             <span
-                              className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide border ${
+                              className={`inline-flex items-center px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wide border whitespace-nowrap ${
                                 STATUS_META[o.status].badge
                               }`}
                             >
                               {STATUS_META[o.status].label}
                             </span>
                           </td>
-                          <td className="py-3.5 px-4 text-right">
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
                             {o.status === 'pending' ? (
                               <button
                                 type="button"
                                 onClick={() => openOrderByTracking(o.trackingNumber)}
-                                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
+                                className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
                               >
                                 Buka Scan
                               </button>
                             ) : o.status === 'unprocessed' ? (
-                              <span className="text-[11px] text-slate-400">Proses di Gurita dulu</span>
+                              <span className="text-[11px] text-slate-400 whitespace-nowrap">Proses di Gurita dulu</span>
                             ) : (
-                              <span className="text-[11px] text-slate-500">{o.verifiedBy || '-'}</span>
+                              <span className="text-[11px] text-slate-500 whitespace-nowrap">{o.verifiedBy || '-'}</span>
                             )}
                           </td>
                         </tr>
