@@ -191,10 +191,9 @@ export default function App() {
     });
   };
 
-  // Form tambah produk jadi
+  // Form tambah produk jadi (barcode/QR produk = SKU)
   const [newSku, setNewSku] = useState('');
   const [newName, setNewName] = useState('');
-  const [newBarcode, setNewBarcode] = useState('');
   const [newStock, setNewStock] = useState('50');
   const [importingCsv, setImportingCsv] = useState(false);
   const [syncingProducts, setSyncingProducts] = useState(false);
@@ -651,11 +650,11 @@ export default function App() {
 
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newSku.trim() || !newName.trim() || !newBarcode.trim()) return;
+    if (!newSku.trim() || !newName.trim()) return;
     const qty = Math.max(0, parseInt(newStock, 10) || 0);
     const sku = newSku.trim().toUpperCase();
     const name = newName.trim();
-    const barcode = newBarcode.trim().toUpperCase();
+    const barcode = sku;
     const cloudId = await syncInsertProduct({ sku, name, variant: 'Produk Jadi', barcode, stock: qty });
     setState((prev) => ({
       ...prev,
@@ -674,7 +673,6 @@ export default function App() {
     }));
     setNewSku('');
     setNewName('');
-    setNewBarcode('');
     setNewStock('50');
   };
 
@@ -965,7 +963,7 @@ export default function App() {
                       type="text"
                       value={productInput}
                       onChange={(e) => setProductInput(e.target.value)}
-                      placeholder="SKU Gudang / Barcode GTIN"
+                      placeholder="Scan SKU / QR Produk"
                       className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 font-mono text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500"
                     />
                   </form>
@@ -1117,7 +1115,7 @@ export default function App() {
                                 {it.sku}
                               </div>
                               <div className="text-[11px] text-slate-500 truncate">
-                                {it.productName} • {it.barcode}
+                                {it.productName}
                               </div>
                             </div>
                             <span
@@ -1389,7 +1387,7 @@ export default function App() {
               <div className="lg:col-span-8">
                 <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-sm font-bold text-slate-900">Master Stok Alokasi Pesanan &amp; Barcode</h2>
+                    <h2 className="text-sm font-bold text-slate-900">Master Stok Alokasi Pesanan</h2>
                     <div className="flex items-center gap-2 text-xs">
                       <input
                         ref={csvInputRef}
@@ -1443,14 +1441,14 @@ export default function App() {
                       <span>{csvNotice.text}</span>
                     </div>
                   )}
-                  <form onSubmit={handleAddProduct} className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <form onSubmit={handleAddProduct} className="grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
                     <input
                       type="text"
                       required
                       value={newSku}
                       onChange={(e) => setNewSku(e.target.value)}
-                      placeholder="SKU (SP-PRO-50)"
-                      className="px-3 py-2 rounded-lg border border-slate-200 font-mono"
+                      placeholder="SKU / QR Produk (mis. SP-PRO-50)"
+                      className="sm:col-span-4 px-3 py-2 rounded-lg border border-slate-200 font-mono"
                     />
                     <input
                       type="text"
@@ -1458,17 +1456,9 @@ export default function App() {
                       value={newName}
                       onChange={(e) => setNewName(e.target.value)}
                       placeholder="Nama Produk Jadi"
-                      className="px-3 py-2 rounded-lg border border-slate-200"
+                      className="sm:col-span-5 px-3 py-2 rounded-lg border border-slate-200"
                     />
-                    <input
-                      type="text"
-                      required
-                      value={newBarcode}
-                      onChange={(e) => setNewBarcode(e.target.value)}
-                      placeholder="Barcode Botol"
-                      className="px-3 py-2 rounded-lg border border-slate-200 font-mono"
-                    />
-                    <div className="flex gap-1.5">
+                    <div className="sm:col-span-3 flex gap-1.5">
                       <input
                         type="number"
                         min="0"
@@ -1491,8 +1481,7 @@ export default function App() {
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 whitespace-nowrap">
-                          <th className="py-2.5 px-3.5">Produk &amp; SKU</th>
-                          <th className="py-2.5 px-3.5">Barcode Fisik</th>
+                          <th className="py-2.5 px-3.5">Produk &amp; SKU / QR</th>
                           <th className="py-2.5 px-3 text-right">Tersedia</th>
                           <th className="py-2.5 px-3 text-right">Dialokasikan</th>
                           <th className="py-2.5 px-3.5 text-right">Fisik</th>
@@ -1509,7 +1498,6 @@ export default function App() {
                                 <div className="font-bold text-slate-900">{p.name}</div>
                                 <div className="text-[11px] text-slate-500 font-mono">{p.sku}</div>
                               </td>
-                              <td className="py-3 px-3.5 font-mono text-slate-700 whitespace-nowrap">{p.barcode}</td>
                               <td className="py-3 px-3 text-right whitespace-nowrap">
                                 <span
                                   className={`inline-block px-2 py-0.5 rounded-md border font-mono font-bold tabular ${
@@ -1547,8 +1535,8 @@ export default function App() {
                         })}
                         {state.products.length === 0 && (
                           <tr>
-                            <td colSpan={5} className="py-10 text-center text-slate-400">
-                              Belum ada data SKU. Tambahkan manual atau gunakan Import CSV di atas.
+                            <td colSpan={4} className="py-10 text-center text-slate-400">
+                              Belum ada data SKU. Tambahkan manual, Tarik SKU, atau gunakan Import CSV di atas.
                             </td>
                           </tr>
                         )}

@@ -8,10 +8,10 @@ export interface ParsedProductRow {
 
 export function buildProductCsvTemplate(): string {
   return [
-    'sku,name,variant,barcode,stock',
-    'SP-925-100,925 Signature Extrait de Parfum,100ml,8991234567890,50',
-    'SP-925-50,925 Signature Extrait de Parfum,50ml,8991234567891,80',
-    'SP-PRO-100,Pro Player Dominant Extrait de Parfum,100ml,8991234567892,60',
+    'sku,name,variant,stock',
+    'SP-925-100,925 Signature Extrait de Parfum,100ml,50',
+    'SP-925-50,925 Signature Extrait de Parfum,50ml,80',
+    'SP-PRO-100,Pro Player Dominant Extrait de Parfum,100ml,60',
   ].join('\n');
 }
 
@@ -56,10 +56,10 @@ export function parseProductCsv(text: string): { rows: ParsedProductRow[]; error
   const barcodeIdx = headers.findIndex((h) => h === 'barcode' || h === 'gtin' || h === 'kodebarcode');
   const stockIdx = headers.findIndex((h) => h === 'stock' || h === 'stok' || h === 'qty');
 
-  if (skuIdx === -1 || nameIdx === -1 || barcodeIdx === -1) {
+  if (skuIdx === -1 || nameIdx === -1) {
     return {
       rows: [],
-      errors: ['Header wajib minimal: sku, name, barcode (opsional: variant, stock).'],
+      errors: ['Header wajib minimal: sku, name (opsional: variant, stock, barcode).'],
     };
   }
 
@@ -71,13 +71,14 @@ export function parseProductCsv(text: string): { rows: ParsedProductRow[]; error
     const cols = splitCsvLine(lines[i], delimiter);
     const sku = (cols[skuIdx] || '').trim().toUpperCase();
     const name = (cols[nameIdx] || '').trim();
-    const barcode = (cols[barcodeIdx] || '').trim().toUpperCase();
+    const barcodeRaw = barcodeIdx >= 0 ? (cols[barcodeIdx] || '').trim().toUpperCase() : '';
+    const barcode = barcodeRaw || sku;
     const variant = variantIdx >= 0 ? (cols[variantIdx] || '').trim() : 'Produk Jadi';
     const rawStock = stockIdx >= 0 ? cols[stockIdx] || '0' : '0';
     const stock = Math.max(0, Math.floor(Number(rawStock.replace(/[^0-9-]/g, '')) || 0));
 
-    if (!sku || !name || !barcode) {
-      errors.push(`Baris ${i + 1} dilewati: sku, name, atau barcode kosong.`);
+    if (!sku || !name) {
+      errors.push(`Baris ${i + 1} dilewati: sku atau name kosong.`);
       continue;
     }
     if (seenSku.has(sku)) {
