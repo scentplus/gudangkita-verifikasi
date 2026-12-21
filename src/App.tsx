@@ -93,47 +93,6 @@ export default function App() {
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
 
-  const handleCancelAndRestock = (order: OrderVerification) => {
-    const timestamp = nowWibLabel();
-    const pic = adminName.trim() || 'Admin';
-    setState((prev) => {
-      const nextProducts = prev.products.map((p) => {
-        const matched = order.items.filter((it) => it.productId === p.id);
-        if (!matched.length) return p;
-        const restoreQty = matched.reduce((sum, it) => sum + it.requiredQty, 0);
-        return { ...p, stock: p.stock + restoreQty };
-      });
-      const restockMutations = order.items.map((it) => ({
-        id: `mut-restock-${Date.now()}-${it.id}`,
-        productId: it.productId,
-        sku: it.sku,
-        productName: it.productName,
-        type: 'masuk' as const,
-        quantity: it.requiredQty,
-        referenceTracking: order.trackingNumber,
-        referenceOrderId: order.orderId,
-        adminName: pic,
-        note: 'Restock Batal setelah Verifikasi',
-        createdAt: timestamp,
-      }));
-      const nextOrders = prev.orders.map((o) =>
-        o.id === order.id
-          ? { ...o, status: 'cancelled' as const, verifiedBy: pic, verifiedAt: timestamp }
-          : o,
-      );
-      return {
-        products: nextProducts,
-        orders: nextOrders,
-        mutations: [...restockMutations, ...prev.mutations],
-      };
-    });
-    playFeedback('step', soundOn);
-    setBanner({
-      kind: 'info',
-      text: `Pesanan ${order.trackingNumber} dibatalkan dan stok fisik berhasil dikembalikan (+mutasi masuk).`,
-    });
-  };
-
   // Filter Daftar Pesanan & Audit
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | VerificationStatus>('pending');
   const [orderSearch, setOrderSearch] = useState('');
@@ -813,27 +772,16 @@ export default function App() {
                   <div className="p-5 border-b border-slate-100 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-sm font-extrabold text-slate-900">Scan Saat Ini</h3>
-                      <div className="flex items-center gap-2">
-                        {activeOrder && activeOrder.status === 'pending' && (
-                          <button
-                            type="button"
-                            onClick={() => setOverrideOpen((v) => !v)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer"
-                          >
-                            <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-                            <span>Override</span>
-                          </button>
-                        )}
-                        {activeOrder && activeOrder.status === 'verified' && (
-                          <button
-                            type="button"
-                            onClick={() => handleCancelAndRestock(activeOrder)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-700 cursor-pointer"
-                          >
-                            <span>Batalkan &amp; Kembalikan Stok</span>
-                          </button>
-                        )}
-                      </div>
+                      {activeOrder && activeOrder.status === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() => setOverrideOpen((v) => !v)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Override</span>
+                        </button>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between gap-3 text-xs">
