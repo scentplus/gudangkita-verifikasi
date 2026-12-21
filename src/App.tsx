@@ -32,7 +32,10 @@ import {
   syncUpsertProductsBulk,
 } from './services/verificationStore';
 import { buildProductCsvTemplate, parseProductCsv } from './utils/productCsv';
-import { fetchOrdersFromPusatIntegrasi } from './services/pusatIntegrasi';
+import {
+  fetchOrdersFromPusatIntegrasi,
+  fetchProductsFromPusatIntegrasi,
+} from './services/pusatIntegrasi';
 import { playFeedback, unlockAudio } from './utils/scanAudio';
 import {
   LoginPage,
@@ -194,8 +197,73 @@ export default function App() {
   const [newBarcode, setNewBarcode] = useState('');
   const [newStock, setNewStock] = useState('50');
   const [importingCsv, setImportingCsv] = useState(false);
+  const [syncingProducts, setSyncingProducts] = useState(false);
   const [csvNotice, setCsvNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
+
+  const handleSyncProductsFromPI = async () => {
+    setSyncingProducts(true);
+    setCsvNotice(null);
+    const result = await fetchProductsFromPusatIntegrasi(100);
+    if (!result.ok) {
+      setSyncingProducts(false);
+      setCsvNotice({ kind: 'err', text: result.error });
+      return;
+    }
+
+    const { products: incoming, meta } = result.data;
+    const existingSkus = new Set(state.products.map((p) => p.sku.toUpperCase()));
+    const onlyNew = incoming.filter((r) => !existingSkus.has(r.sku.toUpperCase()));
+
+    if (onlyNew.length === 0) {
+      setSyncingProducts(false);
+      setCsvNotice({
+        kind: 'ok',
+        text: `Semua ${meta.uniqueSkuCount} SKU dari Pusat Integrasi sudah ada di Stok Alokasi Pesanan (stok & barcode fisik tidak ditimpa).`,
+      });
+      return;
+    }
+
+    if (isSupabaseConfigured) {
+      const saveRes = await syncUpsertProductsBulk(onlyNew);
+      if (!saveRes.ok) {
+        setSyncingProducts(false);
+        setCsvNotice({ kind: 'err', text: `SKU ditarik tetapi gagal simpan ke Supabase: ${saveRes.error}` });
+        return;
+      }
+      const refreshed = await fetchCloudState();
+      if (refreshed) {
+        setState(refreshed);
+        setSyncingProducts(false);
+        setCsvNotice({
+          kind: 'ok',
+          text: `${onlyNew.length} SKU baru ditarik dari Pusat Integrasi (Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount}) & disimpan ke Supabase.`,
+        });
+        return;
+      }
+    }
+
+    setState((prev) => ({
+      ...prev,
+      products: [
+        ...onlyNew.map((r) => ({
+          id: `prod-pi-${Date.now()}-${r.sku}`,
+          sku: r.sku,
+          name: r.name,
+          variant: r.variant,
+          barcode: r.barcode,
+          stock: r.stock,
+          initialStock: r.stock,
+        })),
+        ...prev.products,
+      ],
+    }));
+    setSyncingProducts(false);
+    setCsvNotice({
+      kind: 'ok',
+      text: `${onlyNew.length} SKU baru ditarik dari Pusat Integrasi (Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount}).`,
+    });
+  };
 
   const handleDownloadProductTemplate = () => {
     const blob = new Blob([buildProductCsvTemplate()], { type: 'text/csv;charset=utf-8;' });
@@ -1330,6 +1398,15 @@ export default function App() {
                         onChange={handleImportProductsCsv}
                         className="hidden"
                       />
+                      <button
+                        type="button"
+                        disabled={syncingProducts}
+                        onClick={handleSyncProductsFromPI}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${syncingProducts ? 'animate-spin' : ''}`} />
+                        <span>{syncingProducts ? 'Menarik...' : 'Tarik SKU'}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={handleDownloadProductTemplate}
