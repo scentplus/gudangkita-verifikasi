@@ -19,15 +19,19 @@ import {
   Warehouse,
   RefreshCw,
   Upload,
+  Layers,
+  Trash2,
 } from 'lucide-react';
-import type { AppState, OrderVerification, VerificationStatus } from './types/verification';
+import type { AppState, BundleComponent, OrderVerification, VerificationStatus } from './types/verification';
 import { createInitialState, loadState, saveState, STORAGE_KEY } from './data/seedData';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
   fetchCloudState,
   syncCompleteVerification,
+  syncDeleteBundleComponent,
   syncInsertProduct,
   syncItemScanProgress,
+  syncUpsertBundleComponent,
   syncUpsertOrdersToCloud,
   syncUpsertProductsBulk,
 } from './services/verificationStore';
@@ -391,7 +395,77 @@ export default function App() {
     [state.orders],
   );
 
-  // Alokasi stok 3 kolom ala BigSeller:
+  // Form mapping SKU bundling
+  const [bundleSkuInput, setBundleSkuInput] = useState('');
+  const [bundleCompId, setBundleCompId] = useState('');
+  const [bundleQtyInput, setBundleQtyInput] = useState('1');
+  const [bundleNotice, setBundleNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const handleAddBundleComponent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const bSku = bundleSkuInput.trim().toUpperCase();
+    const compId = bundleCompId;
+    const qty = Math.max(1, parseInt(bundleQtyInput, 10) || 1);
+    if (!bSku || !compId) return;
+    setBundleNotice(null);
+
+    if (isSupabaseConfigured) {
+      const res = await syncUpsertBundleComponent({
+        bundleSku: bSku,
+        componentProductId: compId,
+        qtyPerBundle: qty,
+      });
+      if (!res.ok) {
+        setBundleNotice({ kind: 'err', text: `Gagal simpan mapping ke Supabase: ${res.error}` });
+        return;
+      }
+      const refreshed = await fetchCloudState();
+      if (refreshed) {
+        setState(refreshed);
+        setBundleCompId('');
+        setBundleQtyInput('1');
+        setBundleNotice({ kind: 'ok', text: `Resep bundling "${bSku}" tersimpan ke Supabase.` });
+        return;
+      }
+    }
+
+    setState((prev) => {
+      const list = prev.bundles ?? [];
+      const existingIdx = list.findIndex(
+        (b) => b.bundleSku.toUpperCase() === bSku && b.componentProductId === compId,
+      );
+      let next: BundleComponent[];
+      if (existingIdx !== -1) {
+        next = list.map((b, i) => (i === existingIdx ? { ...b, qtyPerBundle: qty } : b));
+      } else {
+        next = [
+          ...list,
+          { id: `bc-${Date.now()}`, bundleSku: bSku, componentProductId: compId, qtyPerBundle: qty },
+        ];
+      }
+      return { ...prev, bundles: next };
+    });
+    setBundleCompId('');
+    setBundleQtyInput('1');
+    setBundleNotice({ kind: 'ok', text: `Resep bundling "${bSku}" ditambahkan.` });
+  };
+
+  const handleDeleteBundleComponent = async (bc: BundleComponent) => {
+    setBundleNotice(null);
+    if (isSupabaseConfigured) {
+      const res = await syncDeleteBundleComponent(bc.id);
+      if (!res.ok) {
+        setBundleNotice({ kind: 'err', text: `Gagal menghapus mapping: ${res.error}` });
+        return;
+      }
+    }
+    setState((prev) => ({
+      ...prev,
+      bundles: (prev.bundles ?? []).filter((b) => b.id !== bc.id),
+    }));
+  };
+
+  // Alokasi stok 3 kolom ala BigSeller (termasuk ekspansi bundling):
   // Fisik (On-hand) = p.stock | Dialokasikan (Locked) = pesanan aktif | Tersedia = Fisik - Dialokasikan
   const allocatedStock = useMemo(() => {
     const byId = new Map<string, number>();
@@ -400,9 +474,24 @@ export default function App() {
       codeToId.set(p.sku.toUpperCase(), p.id);
       codeToId.set(p.barcode.toUpperCase(), p.id);
     }
+    const bundleMap = new Map<string, BundleComponent[]>();
+    for (const bc of state.bundles ?? []) {
+      const key = bc.bundleSku.toUpperCase();
+      const arr = bundleMap.get(key) ?? [];
+      arr.push(bc);
+      bundleMap.set(key, arr);
+    }
     for (const o of state.orders) {
       if (o.status !== 'unprocessed' && o.status !== 'pending') continue;
       for (const it of o.items) {
+        const bComps = bundleMap.get(it.sku.toUpperCase());
+        if (bComps && bComps.length > 0) {
+          for (const bc of bComps) {
+            const qty = Math.max(0, it.requiredQty * bc.qtyPerBundle);
+            byId.set(bc.componentProductId, (byId.get(bc.componentProductId) ?? 0) + qty);
+          }
+          continue;
+        }
         const pid =
           (it.productId && state.products.some((p) => p.id === it.productId) ? it.productId : '') ||
           codeToId.get(it.sku.toUpperCase()) ||
@@ -420,7 +509,7 @@ export default function App() {
       totalAvailable += Math.max(0, p.stock - locked);
     }
     return { byId, totalAllocated, totalAvailable };
-  }, [state.orders, state.products]);
+  }, [state.orders, state.products, state.bundles]);
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
@@ -541,26 +630,61 @@ export default function App() {
     const pic = adminName.trim() || 'Admin';
 
     setState((prev) => {
-      const nextProducts = prev.products.map((p) => {
-        const matchedItems = order.items.filter((it) => it.productId === p.id);
-        if (!matchedItems.length) return p;
-        const deduct = matchedItems.reduce((sum, it) => sum + it.requiredQty, 0);
-        return { ...p, stock: Math.max(0, p.stock - deduct) };
-      });
+      const bundleMap = new Map<string, BundleComponent[]>();
+      for (const bc of prev.bundles ?? []) {
+        const key = bc.bundleSku.toUpperCase();
+        const arr = bundleMap.get(key) ?? [];
+        arr.push(bc);
+        bundleMap.set(key, arr);
+      }
+      const deductByProdId = new Map<string, number>();
+      const newMutations: AppState['mutations'] = [];
 
-      const newMutations = order.items.map((it) => ({
-        id: `mut-${Date.now()}-${it.id}`,
-        productId: it.productId,
-        sku: it.sku,
-        productName: it.productName,
-        type: 'keluar' as const,
-        quantity: it.requiredQty,
-        referenceTracking: order.trackingNumber,
-        referenceOrderId: order.orderId,
-        adminName: pic,
-        note: isOverride ? `Override Supervisor: ${reason}` : 'Verifikasi Pesanan Admin',
-        createdAt: timestamp,
-      }));
+      for (const it of order.items) {
+        const comps = bundleMap.get(it.sku.toUpperCase());
+        if (comps && comps.length > 0) {
+          for (const bc of comps) {
+            const qty = Math.max(1, it.requiredQty * bc.qtyPerBundle);
+            deductByProdId.set(bc.componentProductId, (deductByProdId.get(bc.componentProductId) ?? 0) + qty);
+            const compProd = prev.products.find((p) => p.id === bc.componentProductId);
+            newMutations.push({
+              id: `mut-${Date.now()}-${it.id}-${bc.id}`,
+              productId: bc.componentProductId,
+              sku: compProd?.sku || it.sku,
+              productName: compProd?.name || it.productName,
+              type: 'keluar' as const,
+              quantity: qty,
+              referenceTracking: order.trackingNumber,
+              referenceOrderId: order.orderId,
+              adminName: pic,
+              note: isOverride
+                ? `Override Bundling (${it.sku}): ${reason}`
+                : `Verifikasi Bundling (${it.sku})`,
+              createdAt: timestamp,
+            });
+          }
+        } else if (it.productId) {
+          deductByProdId.set(it.productId, (deductByProdId.get(it.productId) ?? 0) + it.requiredQty);
+          newMutations.push({
+            id: `mut-${Date.now()}-${it.id}`,
+            productId: it.productId,
+            sku: it.sku,
+            productName: it.productName,
+            type: 'keluar' as const,
+            quantity: it.requiredQty,
+            referenceTracking: order.trackingNumber,
+            referenceOrderId: order.orderId,
+            adminName: pic,
+            note: isOverride ? `Override Supervisor: ${reason}` : 'Verifikasi Pesanan Admin',
+            createdAt: timestamp,
+          });
+        }
+      }
+
+      const nextProducts = prev.products.map((p) => {
+        const deduct = deductByProdId.get(p.id) ?? 0;
+        return deduct > 0 ? { ...p, stock: Math.max(0, p.stock - deduct) } : p;
+      });
 
       const nextOrders = prev.orders.map((o) =>
         o.id === order.id
@@ -1537,6 +1661,133 @@ export default function App() {
                           <tr>
                             <td colSpan={4} className="py-10 text-center text-slate-400">
                               Belum ada data SKU. Tambahkan manual, Tarik SKU, atau gunakan Import CSV di atas.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                {/* Mapping SKU Bundling */}
+                <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4 mt-5">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <Layers className="w-4 h-4 text-indigo-600" />
+                      <span>Mapping SKU Bundling</span>
+                    </h2>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Pecah 1 SKU paket (mis. twinpack) menjadi botol fisik komponennya agar stok <strong>Dialokasikan</strong> &amp; potongan saat scan akurat.
+                    </p>
+                  </div>
+
+                  {bundleNotice && (
+                    <div
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                        bundleNotice.kind === 'ok'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                      }`}
+                    >
+                      {bundleNotice.kind === 'ok' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                      )}
+                      <span>{bundleNotice.text}</span>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleAddBundleComponent} className="grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
+                    <input
+                      type="text"
+                      required
+                      value={bundleSkuInput}
+                      onChange={(e) => setBundleSkuInput(e.target.value)}
+                      placeholder="SKU Bundling (mis. SP-TWINPACK-01)"
+                      className="sm:col-span-4 px-3 py-2 rounded-lg border border-slate-200 font-mono"
+                    />
+                    <select
+                      required
+                      value={bundleCompId}
+                      onChange={(e) => setBundleCompId(e.target.value)}
+                      className="sm:col-span-5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-800"
+                    >
+                      <option value="">Pilih Komponen Botol Fisik...</option>
+                      {state.products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.sku} — {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="sm:col-span-3 flex gap-1.5">
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        value={bundleQtyInput}
+                        onChange={(e) => setBundleQtyInput(e.target.value)}
+                        title="Qty per 1 paket"
+                        className="w-16 px-2.5 py-2 rounded-lg border border-slate-200 tabular font-semibold"
+                      />
+                      <button
+                        type="submit"
+                        className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Simpan</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 whitespace-nowrap">
+                          <th className="py-2.5 px-3.5">SKU Bundling</th>
+                          <th className="py-2.5 px-3.5">Komponen Botol Fisik</th>
+                          <th className="py-2.5 px-3 text-right">Qty / Paket</th>
+                          <th className="py-2.5 px-3 text-right">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(state.bundles ?? []).map((bc) => {
+                          const prod = state.products.find((p) => p.id === bc.componentProductId);
+                          return (
+                            <tr key={bc.id} className="hover:bg-slate-50/70">
+                              <td className="py-2.5 px-3.5 font-mono font-bold text-indigo-700 whitespace-nowrap">
+                                {bc.bundleSku}
+                              </td>
+                              <td className="py-2.5 px-3.5 text-slate-800">
+                                {prod ? (
+                                  <>
+                                    <span className="font-semibold">{prod.name}</span>{' '}
+                                    <span className="font-mono text-[11px] text-slate-500">({prod.sku})</span>
+                                  </>
+                                ) : (
+                                  <span className="text-slate-400 font-mono">{bc.componentProductId}</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 tabular whitespace-nowrap">
+                                {bc.qtyPerBundle}×
+                              </td>
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteBundleComponent(bc)}
+                                  title="Hapus komponen"
+                                  className="inline-flex items-center justify-center p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {(state.bundles ?? []).length === 0 && (
+                          <tr>
+                            <td colSpan={4} className="py-8 text-center text-slate-400">
+                              Belum ada mapping SKU bundling.
                             </td>
                           </tr>
                         )}

@@ -50,8 +50,16 @@ export interface StockMutation {
   createdAt: string;
 }
 
+export interface BundleComponent {
+  id: string;
+  bundleSku: string;
+  componentProductId: string;
+  qtyPerBundle: number;
+}
+
 export interface AppState {
   products: FinishedProduct[];
   orders: OrderVerification[];
   mutations: StockMutation[];
+  bundles?: BundleComponent[];
 }

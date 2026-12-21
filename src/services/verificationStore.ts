@@ -1,6 +1,7 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import type {
   AppState,
+  BundleComponent,
   FinishedProduct,
   OrderVerification,
   StockMutation,
@@ -28,11 +29,12 @@ function formatIsoToWib(iso?: string | null): string | undefined {
 export async function fetchCloudState(): Promise<AppState | null> {
   if (!isSupabaseConfigured || !supabase) return null;
 
-  const [prodRes, ordRes, itemRes, mutRes] = await Promise.all([
+  const [prodRes, ordRes, itemRes, mutRes, bundleRes] = await Promise.all([
     supabase.from('finished_products').select('*').order('created_at', { ascending: false }),
     supabase.from('order_verifications').select('*').order('created_at', { ascending: false }).limit(200),
     supabase.from('order_verification_items').select('*'),
     supabase.from('finished_stock_mutations').select('*').order('created_at', { ascending: false }).limit(100),
+    supabase.from('bundle_components').select('*').order('bundle_sku', { ascending: true }),
   ]);
 
   if (prodRes.error || ordRes.error || itemRes.error || mutRes.error) {
@@ -41,6 +43,7 @@ export async function fetchCloudState(): Promise<AppState | null> {
       ord: ordRes.error,
       item: itemRes.error,
       mut: mutRes.error,
+      bundle: bundleRes.error,
     });
     return null;
   }
@@ -101,7 +104,14 @@ export async function fetchCloudState(): Promise<AppState | null> {
     createdAt: formatIsoToWib(m.created_at ? String(m.created_at) : null) || '-',
   }));
 
-  return { products, orders, mutations };
+  const bundles: BundleComponent[] = (bundleRes.data ?? []).map((b: Record<string, unknown>) => ({
+    id: String(b.id),
+    bundleSku: String(b.bundle_sku).toUpperCase(),
+    componentProductId: String(b.component_product_id),
+    qtyPerBundle: Math.max(1, Number(b.qty_per_bundle ?? 1)),
+  }));
+
+  return { products, orders, mutations, bundles };
 }
 
 export async function syncItemScanProgress(itemId: string, scannedQty: number): Promise<void> {
@@ -335,4 +345,43 @@ export async function syncUpsertOrdersToCloud(
   }
 
   return { ok: true, saved: saved + (toUpsert.length - newVerificationIds.length), skippedLocked };
+}
+
+export async function syncUpsertBundleComponent(input: {
+  bundleSku: string;
+  componentProductId: string;
+  qtyPerBundle: number;
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, error: 'Supabase belum dikonfigurasi.' };
+  }
+  const { data, error } = await supabase
+    .from('bundle_components')
+    .upsert(
+      {
+        bundle_sku: input.bundleSku.trim().toUpperCase(),
+        component_product_id: input.componentProductId,
+        qty_per_bundle: Math.max(1, input.qtyPerBundle),
+      },
+      { onConflict: 'bundle_sku,component_product_id' },
+    )
+    .select('id')
+    .single();
+  if (error) {
+    console.error('[Supabase upsert bundle_components error]', error);
+    return { ok: false, error: error.message };
+  }
+  return { ok: true, id: data?.id ? String(data.id) : undefined };
+}
+
+export async function syncDeleteBundleComponent(id: string): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, error: 'Supabase belum dikonfigurasi.' };
+  }
+  const { error } = await supabase.from('bundle_components').delete().eq('id', id);
+  if (error) {
+    console.error('[Supabase delete bundle_components error]', error);
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
 }
