@@ -324,6 +324,37 @@ export default function App() {
     [state.orders],
   );
 
+  // Alokasi stok 3 kolom ala BigSeller:
+  // Fisik (On-hand) = p.stock | Dialokasikan (Locked) = pesanan aktif | Tersedia = Fisik - Dialokasikan
+  const allocatedStock = useMemo(() => {
+    const byId = new Map<string, number>();
+    const codeToId = new Map<string, string>();
+    for (const p of state.products) {
+      codeToId.set(p.sku.toUpperCase(), p.id);
+      codeToId.set(p.barcode.toUpperCase(), p.id);
+    }
+    for (const o of state.orders) {
+      if (o.status !== 'unprocessed' && o.status !== 'pending') continue;
+      for (const it of o.items) {
+        const pid =
+          (it.productId && state.products.some((p) => p.id === it.productId) ? it.productId : '') ||
+          codeToId.get(it.sku.toUpperCase()) ||
+          codeToId.get(it.barcode.toUpperCase()) ||
+          '';
+        if (!pid) continue;
+        byId.set(pid, (byId.get(pid) ?? 0) + Math.max(0, it.requiredQty));
+      }
+    }
+    let totalAllocated = 0;
+    let totalAvailable = 0;
+    for (const p of state.products) {
+      const locked = byId.get(p.id) ?? 0;
+      totalAllocated += locked;
+      totalAvailable += Math.max(0, p.stock - locked);
+    }
+    return { byId, totalAllocated, totalAvailable };
+  }, [state.orders, state.products]);
+
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     return state.orders.filter((o) => {
@@ -1248,8 +1279,46 @@ export default function App() {
 
           {/* TAB 3: STOK ALOKASI PESANAN */}
           {activeTab === 'stock' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-7">
+            <div className="space-y-5">
+              {/* 3 Ringkasan Stok ala BigSeller */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white border border-emerald-200 rounded-2xl p-4 shadow-xs">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                    Tersedia (Siap Jual)
+                  </div>
+                  <div className="text-2xl font-extrabold text-emerald-700 tabular mt-1">
+                    {allocatedStock.totalAvailable}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Fisik dikurangi pesanan aktif
+                  </div>
+                </div>
+                <div className="bg-white border border-amber-200 rounded-2xl p-4 shadow-xs">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                    Dialokasikan (Terkunci)
+                  </div>
+                  <div className="text-2xl font-extrabold text-amber-700 tabular mt-1">
+                    {allocatedStock.totalAllocated}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Pesanan Belum Diproses &amp; Siap Verifikasi
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Fisik Gudang (On-Hand)
+                  </div>
+                  <div className="text-2xl font-extrabold text-slate-900 tabular mt-1">
+                    {stats.totalStock}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Berkurang saat scan verifikasi selesai
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-8">
                 <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-sm font-bold text-slate-900">Master Stok Alokasi Pesanan &amp; Barcode</h2>
@@ -1341,37 +1410,78 @@ export default function App() {
                     </div>
                   </form>
 
-                  <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="border border-slate-200 rounded-xl overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
+                        <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 whitespace-nowrap">
                           <th className="py-2.5 px-3.5">Produk &amp; SKU</th>
                           <th className="py-2.5 px-3.5">Barcode Fisik</th>
-                          <th className="py-2.5 px-3.5 text-right">Stok Fisik</th>
+                          <th className="py-2.5 px-3 text-right">Tersedia</th>
+                          <th className="py-2.5 px-3 text-right">Dialokasikan</th>
+                          <th className="py-2.5 px-3.5 text-right">Fisik</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {state.products.map((p) => (
-                          <tr key={p.id} className="hover:bg-slate-50/70">
-                            <td className="py-3 px-3.5">
-                              <div className="font-bold text-slate-900">{p.name}</div>
-                              <div className="text-[11px] text-slate-500 font-mono">{p.sku}</div>
-                            </td>
-                            <td className="py-3 px-3.5 font-mono text-slate-700">{p.barcode}</td>
-                            <td className="py-3 px-3.5 text-right">
-                              <span className="inline-block px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 font-mono font-bold text-slate-900 tabular">
-                                {p.stock}
-                              </span>
+                        {state.products.map((p) => {
+                          const locked = allocatedStock.byId.get(p.id) ?? 0;
+                          const available = p.stock - locked;
+                          const shortage = available < 0;
+                          return (
+                            <tr key={p.id} className="hover:bg-slate-50/70">
+                              <td className="py-3 px-3.5">
+                                <div className="font-bold text-slate-900">{p.name}</div>
+                                <div className="text-[11px] text-slate-500 font-mono">{p.sku}</div>
+                              </td>
+                              <td className="py-3 px-3.5 font-mono text-slate-700 whitespace-nowrap">{p.barcode}</td>
+                              <td className="py-3 px-3 text-right whitespace-nowrap">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-md border font-mono font-bold tabular ${
+                                    shortage
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  }`}
+                                >
+                                  {Math.max(0, available)}
+                                </span>
+                                {shortage && (
+                                  <div className="text-[10px] font-semibold text-rose-600 mt-0.5">
+                                    Kurang {Math.abs(available)}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 text-right whitespace-nowrap">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-md border font-mono font-bold tabular ${
+                                    locked > 0
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                      : 'bg-slate-50 text-slate-400 border-slate-200'
+                                  }`}
+                                >
+                                  {locked}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                                <span className="inline-block px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono font-bold text-slate-900 tabular">
+                                  {p.stock}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {state.products.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="py-10 text-center text-slate-400">
+                              Belum ada data SKU. Tambahkan manual atau gunakan Import CSV di atas.
                             </td>
                           </tr>
-                        ))}
+                        )}
                       </tbody>
                     </table>
                   </div>
                 </section>
               </div>
 
-              <div className="lg:col-span-5">
+              <div className="lg:col-span-4">
                 <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">Log Mutasi Keluar Otomatis</h2>
@@ -1398,6 +1508,7 @@ export default function App() {
                     ))}
                   </div>
                 </section>
+              </div>
               </div>
             </div>
           )}
