@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import type { AppState, BundleComponent, OrderVerification, VerificationStatus } from './types/verification';
 import { createInitialState, loadState, saveState, STORAGE_KEY } from './data/seedData';
-import { isSupabaseConfigured } from './lib/supabase';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   fetchCloudState,
   syncCompleteVerification,
@@ -374,11 +374,21 @@ export default function App() {
   useEffect(() => {
     if (!isSupabaseConfigured || !session) return;
     let active = true;
-    void fetchCloudState().then((cloud) => {
+    const init = async () => {
+      if (supabase && session.mode === 'supabase') {
+        const { data } = await supabase.auth.getSession();
+        if (!data.session && active) {
+          clearAuthSession();
+          setSession(null);
+          return;
+        }
+      }
+      const cloud = await fetchCloudState();
       if (active && cloud && (cloud.products.length > 0 || cloud.orders.length > 0)) {
         setState(cloud);
       }
-    });
+    };
+    void init();
     return () => {
       active = false;
     };
@@ -877,6 +887,7 @@ export default function App() {
       <LoginPage
         onLoginSuccess={(nextSession) => {
           setSession(nextSession);
+          setAdminName(nextSession.username);
         }}
       />
     );

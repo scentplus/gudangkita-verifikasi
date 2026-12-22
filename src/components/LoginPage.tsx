@@ -1,8 +1,12 @@
 import React, { useState } from 'react';
-import { Warehouse, Eye, EyeOff, Lock, User as UserIcon, AlertCircle } from 'lucide-react';
+import { Warehouse, Eye, EyeOff, Lock, User as UserIcon, Mail, AlertCircle, Loader2 } from 'lucide-react';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 export interface AuthSession {
   username: string;
+  email?: string;
+  userId?: string;
+  mode: 'supabase' | 'local';
   loggedInAt: number;
   lastActiveAt: number;
 }
@@ -20,16 +24,32 @@ export function loadAuthSession(): AuthSession | null {
     const parsed = JSON.parse(raw) as Partial<AuthSession>;
     if (typeof parsed.username !== 'string' || !parsed.username.trim()) return null;
 
+    // Jika Supabase aktif, tolak sesi lokal lama agar wajib login lewat Supabase Auth
+    if (isSupabaseConfigured && parsed.mode !== 'supabase') {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      return null;
+    }
+
     const now = Date.now();
     const loggedInAt = typeof parsed.loggedInAt === 'number' ? parsed.loggedInAt : now;
     const lastActiveAt = typeof parsed.lastActiveAt === 'number' ? parsed.lastActiveAt : loggedInAt;
 
     if (now - lastActiveAt > SESSION_TIMEOUT_MS) {
       localStorage.removeItem(AUTH_STORAGE_KEY);
+      if (isSupabaseConfigured && supabase) {
+        void supabase.auth.signOut();
+      }
       return null;
     }
 
-    return { username: parsed.username, loggedInAt, lastActiveAt };
+    return {
+      username: parsed.username,
+      email: parsed.email,
+      userId: parsed.userId,
+      mode: parsed.mode === 'supabase' ? 'supabase' : 'local',
+      loggedInAt,
+      lastActiveAt,
+    };
   } catch {
     return null;
   }
@@ -57,6 +77,9 @@ export function clearAuthSession(): void {
   } catch {
     // ignore
   }
+  if (isSupabaseConfigured && supabase) {
+    void supabase.auth.signOut();
+  }
 }
 
 interface LoginPageProps {
@@ -64,25 +87,74 @@ interface LoginPageProps {
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
-  const [username, setUsername] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const u = username.trim();
-    if (!u || !password) {
-      setError('Username dan password wajib diisi.');
+    const idTrim = identifier.trim();
+    if (!idTrim || !password) {
+      setError(
+        isSupabaseConfigured
+          ? 'Email admin dan password wajib diisi.'
+          : 'Username dan password wajib diisi.',
+      );
       return;
     }
-    if (u.toLowerCase() !== EXPECTED_USER.toLowerCase() || password !== EXPECTED_PASS) {
+
+    if (isSupabaseConfigured && supabase) {
+      setSubmitting(true);
+      const { data, error: authErr } = await supabase.auth.signInWithPassword({
+        email: idTrim,
+        password,
+      });
+      setSubmitting(false);
+
+      if (authErr || !data.user) {
+        setError(
+          authErr?.message?.toLowerCase().includes('invalid')
+            ? 'Email atau password salah. Pastikan akun admin sudah terdaftar di Supabase Authentication.'
+            : authErr?.message || 'Gagal masuk ke sistem.',
+        );
+        return;
+      }
+
+      const email = data.user.email || idTrim;
+      const metaName =
+        (data.user.user_metadata?.full_name as string | undefined)?.trim() ||
+        (data.user.user_metadata?.name as string | undefined)?.trim() ||
+        email.split('@')[0];
+
+      const now = Date.now();
+      const session: AuthSession = {
+        username: metaName,
+        email,
+        userId: data.user.id,
+        mode: 'supabase',
+        loggedInAt: now,
+        lastActiveAt: now,
+      };
+      saveAuthSession(session);
+      onLoginSuccess(session);
+      return;
+    }
+
+    // Fallback mode lokal (hanya jika Supabase belum dikonfigurasi)
+    if (idTrim.toLowerCase() !== EXPECTED_USER.toLowerCase() || password !== EXPECTED_PASS) {
       setError('Username atau password salah. Silakan periksa kembali.');
       return;
     }
     const now = Date.now();
-    const session: AuthSession = { username: u, loggedInAt: now, lastActiveAt: now };
+    const session: AuthSession = {
+      username: idTrim,
+      mode: 'local',
+      loggedInAt: now,
+      lastActiveAt: now,
+    };
     saveAuthSession(session);
     onLoginSuccess(session);
   };
@@ -99,7 +171,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
               GudangKita Verifikasi
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              Masuk dengan akun Divisi Admin untuk memulai scan verifikasi pesanan.
+              {isSupabaseConfigured
+                ? 'Masuk dengan akun email Divisi Admin (Supabase Auth).'
+                : 'Masuk dengan akun Divisi Admin untuk memulai scan verifikasi pesanan.'}
             </p>
           </div>
         </div>
@@ -107,18 +181,22 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           <div>
             <label htmlFor="gk-username" className="block font-semibold text-slate-700 mb-1.5">
-              Username
+              {isSupabaseConfigured ? 'Email Admin' : 'Username'}
             </label>
             <div className="relative">
-              <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              {isSupabaseConfigured ? (
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              ) : (
+                <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              )}
               <input
                 id="gk-username"
-                type="text"
-                autoComplete="username"
+                type={isSupabaseConfigured ? 'email' : 'text'}
+                autoComplete={isSupabaseConfigured ? 'email' : 'username'}
                 autoFocus
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Masukkan username"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder={isSupabaseConfigured ? 'admin@scentplus.id' : 'Masukkan username'}
                 className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 font-medium focus:outline-none focus:bg-white focus:border-slate-900"
               />
             </div>
@@ -151,17 +229,19 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
           </div>
 
           {error && (
-            <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 font-medium flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
+            <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 font-medium flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
           <button
             type="submit"
-            className="w-full h-11 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition-colors cursor-pointer"
+            disabled={submitting}
+            className="w-full h-11 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-xs transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
           >
-            Masuk ke Sistem
+            {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>{submitting ? 'Memverifikasi...' : 'Masuk ke Sistem'}</span>
           </button>
         </form>
 
