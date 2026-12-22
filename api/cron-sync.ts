@@ -98,25 +98,36 @@ function normalizeItems(items: RawOrderItem[] | null | undefined) {
   });
 }
 
+async function fetchWithRetry(url: string, apiKey: string): Promise<Response> {
+  const opts = { method: 'GET', headers: { 'x-api-key': apiKey, Accept: 'application/json' } };
+  let res = await fetch(url, opts);
+  if (res.status >= 500 && res.status <= 504) {
+    await new Promise((r) => setTimeout(r, 1200));
+    res = await fetch(url, opts);
+  }
+  return res;
+}
+
 async function fetchPlatformAll(
   basePath: string,
   from: string,
   to: string,
   apiKey: string,
-  pageSize = 200,
-  maxPages = 5,
-) {
+  pageSize = 100,
+  maxPages = 8,
+): Promise<{ data: unknown[]; error: string | null }> {
   const collected: unknown[] = [];
   for (let page = 0; page < maxPages; page += 1) {
     const offset = page * pageSize;
     const qs = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&limit=${pageSize}&offset=${offset}`;
-    const res = await fetch(`${BASE_URL}${basePath}?${qs}`, {
-      method: 'GET',
-      headers: { 'x-api-key': apiKey, Accept: 'application/json' },
-    });
+    const res = await fetchWithRetry(`${BASE_URL}${basePath}?${qs}`, apiKey);
     if (!res.ok) {
-      if (page === 0) throw new Error(`${basePath} HTTP ${res.status}`);
-      break;
+      const errJson = (await res.json().catch(() => null)) as { error?: string; code?: string } | null;
+      const detail = errJson?.error ? `${errJson.error}${errJson.code ? ` (${errJson.code})` : ''}` : `HTTP ${res.status}`;
+      if (page === 0) {
+        return { data: [], error: `${basePath}: ${detail}` };
+      }
+      return { data: collected, error: `${basePath} page ${page + 1}: ${detail}` };
     }
     const json = (await res.json().catch(() => null)) as { data?: unknown[]; total?: number } | null;
     const batch = Array.isArray(json?.data) ? json.data : [];
@@ -124,7 +135,7 @@ async function fetchPlatformAll(
     collected.push(...batch);
     if (batch.length < pageSize || (total > 0 && collected.length >= total)) break;
   }
-  return collected;
+  return { data: collected, error: null };
 }
 
 export default async function handler(req: ApiReq, res: ApiRes) {
@@ -156,10 +167,20 @@ export default async function handler(req: ApiReq, res: ApiRes) {
   const to = wibDateStr(0);
 
   try {
-    const [shopeeRaw, tiktokRaw] = await Promise.all([
+    const [shopeeRes, tiktokRes] = await Promise.all([
       fetchPlatformAll('/seller/orders/shopee', from, to, piApiKey),
       fetchPlatformAll('/seller/orders/tiktok', from, to, piApiKey),
     ]);
+
+    if (shopeeRes.error && tiktokRes.error) {
+      return res.status(502).json({
+        ok: false,
+        error: `${shopeeRes.error} | ${tiktokRes.error}`,
+      });
+    }
+
+    const shopeeRaw = shopeeRes.data;
+    const tiktokRaw = tiktokRes.data;
 
     let skippedShipped = 0;
     const normalized: Array<{
@@ -258,6 +279,8 @@ export default async function handler(req: ApiReq, res: ApiRes) {
         newItemsInserted: 0,
         skippedLocked,
         skippedShipped,
+        shopeeError: shopeeRes.error,
+        tiktokError: tiktokRes.error,
       });
     }
 
@@ -331,6 +354,8 @@ export default async function handler(req: ApiReq, res: ApiRes) {
       newItemsInserted: itemPayload.length,
       skippedLocked,
       skippedShipped,
+      shopeeError: shopeeRes.error,
+      tiktokError: tiktokRes.error,
     });
   } catch (err) {
     return res.status(502).json({
