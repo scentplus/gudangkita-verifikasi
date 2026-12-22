@@ -1487,11 +1487,11 @@ export default function App() {
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 whitespace-nowrap">
-                      <th className="py-3 px-4">No. Resi &amp; Order</th>
-                      <th className="py-3 px-4">Platform &amp; Ekspedisi</th>
-                      <th className="py-3 px-4 min-w-[240px]">Isi Paket</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4 text-right">Aksi</th>
+                      <th className="py-3 pl-4 pr-3">No. Resi &amp; Order</th>
+                      <th className="py-3 px-3">Platform &amp; Ekspedisi</th>
+                      <th className="py-3 px-3 min-w-[180px]">Isi Paket</th>
+                      <th className="py-3 px-3">Status</th>
+                      <th className="py-3 pl-3 pr-4 text-right w-28">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1504,21 +1504,21 @@ export default function App() {
                     ) : (
                       filteredOrders.map((o) => (
                         <tr key={o.id} className="hover:bg-slate-50/70 align-middle">
-                          <td className="py-3.5 px-4 whitespace-nowrap">
-                            <div className="font-mono font-bold text-slate-900">
+                          <td className="py-3 pl-4 pr-3 max-w-[210px]">
+                            <div className="font-mono font-bold text-slate-900 truncate">
                               {o.trackingNumber || 'Belum ada resi'}
                             </div>
-                            <div className="text-[11px] text-slate-500">
+                            <div className="text-[11px] text-slate-500 truncate">
                               {o.buyerName} • <span className="font-mono">{o.orderId}</span>
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 text-slate-700 whitespace-nowrap">
+                          <td className="py-3 px-3 text-slate-700 whitespace-nowrap max-w-[150px]">
                             <div className="font-medium">{PLATFORM_LABEL[o.platform]}</div>
-                            <div className={`text-[11px] ${o.expedisi === '-' ? 'text-slate-400' : 'text-slate-500'}`}>
+                            <div className={`text-[11px] truncate ${o.expedisi === '-' ? 'text-slate-400' : 'text-slate-500'}`}>
                               {o.expedisi === '-' ? 'Kurir marketplace' : o.expedisi}
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 text-slate-700 min-w-[240px] max-w-[360px]">
+                          <td className="py-3 px-3 text-slate-700 min-w-[180px] max-w-[300px]">
                             <div className="space-y-1">
                               {o.items.map((it) => (
                                 <div key={it.id} className="tabular leading-snug line-clamp-2">
@@ -1530,21 +1530,21 @@ export default function App() {
                               ))}
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 whitespace-nowrap">
+                          <td className="py-3 px-3 whitespace-nowrap">
                             <span
-                              className={`inline-flex items-center px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wide border whitespace-nowrap ${
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide border whitespace-nowrap ${
                                 STATUS_META[o.status].badge
                               }`}
                             >
                               {STATUS_META[o.status].label}
                             </span>
                           </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap w-28">
                             {o.status === 'pending' ? (
                               <button
                                 type="button"
                                 onClick={() => openOrderByTracking(o.trackingNumber)}
-                                className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                                className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
                               >
                                 Buka Scan
                               </button>
