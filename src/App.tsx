@@ -149,8 +149,15 @@ export default function App() {
         ? `, ${meta.skippedShipped} sudah terkirim/selesai dilewati`
         : '';
     const truncNote = meta.truncated
-      ? ' (sebagian halaman terpotong batas 1.000 order/platform — persempit rentang tanggal)'
+      ? ' (sebagian halaman terpotong — persempit rentang tanggal)'
       : '';
+    const errNote = [
+      meta.shopeeError ? `Shopee error: ${meta.shopeeError}` : '',
+      meta.tiktokError ? `TikTok error: ${meta.tiktokError}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    const errSuffix = errNote ? ` [${errNote}]` : '';
 
     let cloudNote = '';
     if (isSupabaseConfigured) {
@@ -161,8 +168,8 @@ export default function App() {
           setState(refreshed);
           setSyncingOrders(false);
           setSyncNotice({
-            kind: 'ok',
-            text: `Sinkronisasi & simpan ke Supabase selesai (${meta.from} s.d. ${meta.to}): Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount} (${cloudRes.saved} tersimpan, ${cloudRes.skippedLocked} final dilewati${shippedNote}).${truncNote}`,
+            kind: errNote ? 'err' : 'ok',
+            text: `Sinkronisasi & simpan ke Supabase selesai (${meta.from} s.d. ${meta.to}): Shopee ${meta.shopeeCount}, TikTok ${meta.tiktokCount} (${cloudRes.saved} tersimpan, ${cloudRes.skippedLocked} final dilewati${shippedNote}).${truncNote}${errSuffix}`,
           });
           return;
         }
@@ -1678,8 +1685,8 @@ export default function App() {
                       required
                       value={newSku}
                       onChange={(e) => setNewSku(e.target.value)}
-                      placeholder="SKU / QR Produk (mis. SP-PRO-50)"
-                      className="sm:col-span-4 px-3 py-2 rounded-lg border border-slate-200 font-mono"
+                      placeholder="SKU / QR Produk"
+                      className="sm:col-span-4 min-w-0 px-3 py-2 rounded-lg border border-slate-200 font-mono"
                     />
                     <input
                       type="text"
@@ -1687,22 +1694,22 @@ export default function App() {
                       value={newName}
                       onChange={(e) => setNewName(e.target.value)}
                       placeholder="Nama Produk Jadi"
-                      className="sm:col-span-5 px-3 py-2 rounded-lg border border-slate-200"
+                      className="sm:col-span-4 min-w-0 px-3 py-2 rounded-lg border border-slate-200"
                     />
-                    <div className="sm:col-span-3 flex gap-1.5">
+                    <div className="sm:col-span-4 flex items-center gap-1.5 min-w-0">
                       <input
                         type="number"
                         min="0"
                         required
                         value={newStock}
                         onChange={(e) => setNewStock(e.target.value)}
-                        className="w-20 px-2.5 py-2 rounded-lg border border-slate-200 tabular font-semibold"
+                        className="w-16 shrink-0 px-2 py-2 rounded-lg border border-slate-200 tabular font-semibold text-center"
                       />
                       <button
                         type="submit"
-                        className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-slate-900 text-white font-bold cursor-pointer"
+                        className="flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer whitespace-nowrap"
                       >
-                        <Plus className="w-3.5 h-3.5" />
+                        <Plus className="w-3.5 h-3.5 shrink-0" />
                         <span>Tambah</span>
                       </button>
                     </div>

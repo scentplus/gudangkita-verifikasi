@@ -29,23 +29,37 @@ function formatIsoToWib(iso?: string | null): string | undefined {
 export async function fetchCloudState(): Promise<AppState | null> {
   if (!isSupabaseConfigured || !supabase) return null;
 
-  const [prodRes, ordRes, itemRes, mutRes, bundleRes] = await Promise.all([
+  const [prodRes, ordRes, mutRes, bundleRes] = await Promise.all([
     supabase.from('finished_products').select('*').order('created_at', { ascending: false }),
-    supabase.from('order_verifications').select('*').order('created_at', { ascending: false }).limit(1000),
-    supabase.from('order_verification_items').select('*'),
+    supabase.from('order_verifications').select('*').order('updated_at', { ascending: false }).limit(500),
     supabase.from('finished_stock_mutations').select('*').order('created_at', { ascending: false }).limit(100),
     supabase.from('bundle_components').select('*').order('bundle_sku', { ascending: true }),
   ]);
 
-  if (prodRes.error || ordRes.error || itemRes.error || mutRes.error) {
+  if (prodRes.error || ordRes.error || mutRes.error) {
     console.error('[GudangKita Supabase Fetch Error]', {
       prod: prodRes.error,
       ord: ordRes.error,
-      item: itemRes.error,
       mut: mutRes.error,
       bundle: bundleRes.error,
     });
     return null;
+  }
+
+  // Ambil item berdasarkan daftar ID order (per chunk 100) agar tidak terpotong batas 1.000 baris PostgREST
+  const orderIds = (ordRes.data ?? []).map((o: Record<string, unknown>) => String(o.id));
+  const itemRows: Record<string, unknown>[] = [];
+  for (let i = 0; i < orderIds.length; i += 100) {
+    const chunk = orderIds.slice(i, i + 100);
+    const { data, error } = await supabase
+      .from('order_verification_items')
+      .select('*')
+      .in('verification_id', chunk);
+    if (error) {
+      console.error('[GudangKita Supabase Items Fetch Error]', error);
+      continue;
+    }
+    if (data) itemRows.push(...(data as Record<string, unknown>[]));
   }
 
   const products: FinishedProduct[] = (prodRes.data ?? []).map((p: Record<string, unknown>) => ({
@@ -59,8 +73,7 @@ export async function fetchCloudState(): Promise<AppState | null> {
   }));
 
   const itemsByOrder = new Map<string, VerificationItem[]>();
-  for (const raw of itemRes.data ?? []) {
-    const r = raw as Record<string, unknown>;
+  for (const r of itemRows) {
     const vid = String(r.verification_id);
     const list = itemsByOrder.get(vid) ?? [];
     list.push({

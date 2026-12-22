@@ -102,6 +102,16 @@ function normalizeItems(orderKey: string, items: RawOrderItem[] | null | undefin
   });
 }
 
+async function fetchWithRetry(url: string, apiKey: string): Promise<Response> {
+  const opts = { method: 'GET', headers: { 'x-api-key': apiKey, Accept: 'application/json' } };
+  let res = await fetch(url, opts);
+  if (res.status >= 500 && res.status <= 504) {
+    await new Promise((r) => setTimeout(r, 1200));
+    res = await fetch(url, opts);
+  }
+  return res;
+}
+
 async function fetchPlatformAll(
   basePath: string,
   from: string,
@@ -117,13 +127,7 @@ async function fetchPlatformAll(
   for (let page = 0; page < maxPages; page += 1) {
     const offset = page * pageSize;
     const qs = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&limit=${pageSize}&offset=${offset}`;
-    const res = await fetch(`${BASE_URL}${basePath}?${qs}`, {
-      method: 'GET',
-      headers: {
-        'x-api-key': apiKey,
-        Accept: 'application/json',
-      },
-    });
+    const res = await fetchWithRetry(`${BASE_URL}${basePath}?${qs}`, apiKey);
     const json = (await res.json().catch(() => null)) as { data?: unknown[]; total?: number; error?: string } | null;
     if (!res.ok) {
       if (page === 0) {
@@ -207,8 +211,8 @@ export default async function handler(req: ApiReq, res: ApiRes) {
     return res.status(400).json({ configured: true, error: 'Tanggal akhir tidak boleh lebih kecil dari tanggal awal.' });
   }
 
-  const pageSize = Math.min(Math.max(Number(getParam(req, 'limit')) || 200, 1), 200);
-  const maxPages = Math.min(Math.max(Number(getParam(req, 'maxPages')) || 5, 1), 5);
+  const pageSize = Math.min(Math.max(Number(getParam(req, 'limit')) || 100, 1), 100);
+  const maxPages = Math.min(Math.max(Number(getParam(req, 'maxPages')) || 8, 1), 8);
 
   try {
     const [shopeeRes, tiktokRes] = await Promise.all([
