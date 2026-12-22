@@ -1,4 +1,17 @@
 import type { OrderVerification } from '../types/verification';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+
+async function buildAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (isSupabaseConfigured && supabase) {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  }
+  return headers;
+}
 
 export interface PusatIntegrasiSyncResult {
   orders: OrderVerification[];
@@ -28,7 +41,7 @@ export async function fetchOrdersFromPusatIntegrasi(options?: {
     params.set('limit', String(options?.limit ?? 200));
     const res = await fetch(`/api/orders?${params.toString()}`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: await buildAuthHeaders(),
     });
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
@@ -83,7 +96,7 @@ export async function fetchProductsFromPusatIntegrasi(
   try {
     const res = await fetch(`/api/products?limit=${limit}`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: await buildAuthHeaders(),
     });
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {

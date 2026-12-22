@@ -2,6 +2,7 @@ const BASE_URL = 'https://integrasi-pusat.vercel.app/data/v1';
 
 interface ApiReq {
   method?: string;
+  headers?: Record<string, string | string[] | undefined>;
   query?: Record<string, string | string[] | undefined>;
 }
 
@@ -57,10 +58,45 @@ async function fetchPlatform(path: string, apiKey: string): Promise<{ ok: boolea
   };
 }
 
+async function verifySupabaseUser(req: ApiReq): Promise<boolean> {
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const apiKey = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    ''
+  ).trim();
+  if (!supabaseUrl || !apiKey) return true;
+
+  const rawAuth = req.headers?.['authorization'];
+  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] ?? '' : rawAuth ?? '';
+  if (!authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice(7).trim();
+  if (!token) return false;
+
+  try {
+    const r = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      method: 'GET',
+      headers: {
+        apikey: apiKey,
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
 export default async function handler(req: ApiReq, res: ApiRes) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Metode tidak diizinkan. Endpoint ini read-only (GET).' });
+  }
+
+  const isAuthed = await verifySupabaseUser(req);
+  if (!isAuthed) {
+    return res.status(401).json({ error: 'Sesi tidak valid. Silakan login ulang sebagai admin.' });
   }
 
   const apiKey = process.env.PUSAT_INTEGRASI_API_KEY?.trim() || '';
