@@ -53,6 +53,7 @@ function getParam(req: ApiReq, key: string): string {
 }
 
 const SKIP_SHIPPED_STATUSES = new Set([
+  'UNPAID',
   'SHIPPED',
   'TO_CONFIRM_RECEIVE',
   'COMPLETED',
@@ -76,7 +77,7 @@ function mapStatus(
   if (upper === 'PROCESSED' || upper === 'AWAITING_COLLECTION') {
     return 'pending';
   }
-  if (upper === 'UNPAID' || upper === 'ON_HOLD') {
+  if (upper === 'ON_HOLD') {
     return 'unprocessed';
   }
   if (!trackingNumber.trim()) {
