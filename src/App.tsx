@@ -22,6 +22,7 @@ import {
   Layers,
   Trash2,
   Printer,
+  X,
 } from 'lucide-react';
 import type { AppState, BundleComponent, OrderVerification, VerificationStatus } from './types/verification';
 import { createInitialState, loadState, saveState, STORAGE_KEY } from './data/seedData';
@@ -49,8 +50,10 @@ import {
   touchAuthSession,
   clearAuthSession,
 } from './components/LoginPage';
+import { TablePagination } from './components/TablePagination';
 
 type ActiveTab = 'verify' | 'orders' | 'stock' | 'audit';
+type StockSubTab = 'sku' | 'bundle' | 'mutations';
 
 const PLATFORM_LABEL: Record<string, string> = {
   shopee: 'Shopee',
@@ -60,22 +63,26 @@ const PLATFORM_LABEL: Record<string, string> = {
   whatsapp: 'WhatsApp',
 };
 
-const STATUS_META: Record<VerificationStatus, { label: string; badge: string }> = {
+const STATUS_META: Record<VerificationStatus, { label: string; badge: string; dot: string }> = {
   unprocessed: {
     label: 'Belum Diproses',
-    badge: 'bg-slate-100 text-slate-700 border-slate-200',
+    badge: 'bg-zinc-100 text-zinc-700 border-zinc-200',
+    dot: 'bg-zinc-400',
   },
   pending: {
     label: 'Siap Verifikasi',
-    badge: 'bg-amber-50 text-amber-800 border-amber-200',
+    badge: 'bg-amber-50 text-amber-800 border-amber-200/80',
+    dot: 'bg-amber-500',
   },
   verified: {
     label: 'Terverifikasi',
-    badge: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    badge: 'bg-emerald-50 text-emerald-800 border-emerald-200/80',
+    dot: 'bg-emerald-500',
   },
   cancelled: {
     label: 'Dibatalkan',
-    badge: 'bg-rose-50 text-rose-700 border-rose-200',
+    badge: 'bg-rose-50 text-rose-700 border-rose-200/80',
+    dot: 'bg-rose-500',
   },
 };
 
@@ -117,14 +124,34 @@ export default function App() {
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
 
-  // Filter Daftar Pesanan & Audit
+  // Filter Daftar Pesanan, Stok & Audit + Pagination
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | VerificationStatus>('pending');
   const [orderPlatformFilter, setOrderPlatformFilter] = useState<string>('all');
   const [orderExpedisiFilter, setOrderExpedisiFilter] = useState<string>('all');
   const [orderSearch, setOrderSearch] = useState('');
+  const [orderPage, setOrderPage] = useState(1);
+  const [orderPageSize, setOrderPageSize] = useState(25);
+
+  const [stockSubTab, setStockSubTab] = useState<StockSubTab>('sku');
+  const [stockSearch, setStockSearch] = useState('');
+  const [stockFilter, setStockFilter] = useState<'all' | 'allocated' | 'shortage'>('all');
+  const [stockPage, setStockPage] = useState(1);
+  const [stockPageSize, setStockPageSize] = useState(25);
+  const [showAddSkuForm, setShowAddSkuForm] = useState(false);
+
+  const [bundlePage, setBundlePage] = useState(1);
+  const [bundlePageSize, setBundlePageSize] = useState(25);
+
+  const [mutationSearch, setMutationSearch] = useState('');
+  const [mutationPage, setMutationPage] = useState(1);
+  const [mutationPageSize, setMutationPageSize] = useState(25);
+
   const [auditPlatformFilter, setAuditPlatformFilter] = useState<string>('all');
   const [auditExpedisiFilter, setAuditExpedisiFilter] = useState<string>('all');
   const [auditSearch, setAuditSearch] = useState('');
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPageSize, setAuditPageSize] = useState(25);
+
   const [syncFromDate, setSyncFromDate] = useState<string>(() => wibYmd(2));
   const [syncToDate, setSyncToDate] = useState<string>(() => wibYmd(0));
   const [syncingOrders, setSyncingOrders] = useState(false);
@@ -607,6 +634,82 @@ export default function App() {
     return { totalPackages, totalUnits };
   }, [filteredAudit]);
 
+  const filteredProducts = useMemo(() => {
+    const q = stockSearch.trim().toLowerCase();
+    return state.products.filter((p) => {
+      const locked = allocatedStock.byId.get(p.id) ?? 0;
+      const available = p.stock - locked;
+      if (stockFilter === 'allocated' && locked <= 0) return false;
+      if (stockFilter === 'shortage' && available >= 0) return false;
+      if (!q) return true;
+      return (
+        p.sku.toLowerCase().includes(q) ||
+        p.name.toLowerCase().includes(q) ||
+        p.barcode.toLowerCase().includes(q)
+      );
+    });
+  }, [state.products, allocatedStock.byId, stockSearch, stockFilter]);
+
+  const filteredMutations = useMemo(() => {
+    const q = mutationSearch.trim().toLowerCase();
+    if (!q) return state.mutations;
+    return state.mutations.filter(
+      (m) =>
+        m.sku.toLowerCase().includes(q) ||
+        m.productName.toLowerCase().includes(q) ||
+        (m.referenceTracking || '').toLowerCase().includes(q) ||
+        (m.adminName || '').toLowerCase().includes(q) ||
+        (m.note || '').toLowerCase().includes(q),
+    );
+  }, [state.mutations, mutationSearch]);
+
+  const verifiedOrdersList = useMemo(
+    () => state.orders.filter((o) => o.status === 'verified'),
+    [state.orders],
+  );
+
+  useEffect(() => {
+    setOrderPage(1);
+  }, [orderStatusFilter, orderPlatformFilter, orderExpedisiFilter, orderSearch]);
+
+  useEffect(() => {
+    setStockPage(1);
+  }, [stockSearch, stockFilter]);
+
+  useEffect(() => {
+    setMutationPage(1);
+  }, [mutationSearch]);
+
+  useEffect(() => {
+    setAuditPage(1);
+  }, [auditPlatformFilter, auditExpedisiFilter, auditSearch]);
+
+  const paginatedOrders = useMemo(() => {
+    const start = (orderPage - 1) * orderPageSize;
+    return filteredOrders.slice(start, start + orderPageSize);
+  }, [filteredOrders, orderPage, orderPageSize]);
+
+  const paginatedProducts = useMemo(() => {
+    const start = (stockPage - 1) * stockPageSize;
+    return filteredProducts.slice(start, start + stockPageSize);
+  }, [filteredProducts, stockPage, stockPageSize]);
+
+  const paginatedBundles = useMemo(() => {
+    const list = state.bundles ?? [];
+    const start = (bundlePage - 1) * bundlePageSize;
+    return list.slice(start, start + bundlePageSize);
+  }, [state.bundles, bundlePage, bundlePageSize]);
+
+  const paginatedMutations = useMemo(() => {
+    const start = (mutationPage - 1) * mutationPageSize;
+    return filteredMutations.slice(start, start + mutationPageSize);
+  }, [filteredMutations, mutationPage, mutationPageSize]);
+
+  const paginatedAudit = useMemo(() => {
+    const start = (auditPage - 1) * auditPageSize;
+    return filteredAudit.slice(start, start + auditPageSize);
+  }, [filteredAudit, auditPage, auditPageSize]);
+
   const handleLogout = () => {
     clearAuthSession();
     setSession(null);
@@ -656,7 +759,7 @@ export default function App() {
       setActiveOrderId(found.id);
       setBanner({
         kind: 'err',
-        text: `Pesanan ${found.orderId} belum diproses / belum memiliki nomor resi dari Gurita.`,
+        text: `Pesanan ${found.orderId} belum diproses dan belum memiliki nomor resi`,
       });
       trackingRef.current?.focus();
       return;
@@ -667,7 +770,7 @@ export default function App() {
       setActiveOrderId(found.id);
       setBanner({
         kind: 'err',
-        text: `TOLAK PAKET! Pesanan ${found.trackingNumber} (${found.buyerName}) sudah DIBATALKAN pembeli.`,
+        text: `Pesanan ${found.trackingNumber} (${found.buyerName}) sudah dibatalkan pembeli — jangan diproses`,
       });
       trackingRef.current?.focus();
       return;
@@ -678,7 +781,7 @@ export default function App() {
       setActiveOrderId(found.id);
       setBanner({
         kind: 'err',
-        text: `Resi ${found.trackingNumber} sudah TERVERIFIKASI oleh ${found.verifiedBy} (${found.verifiedAt}).`,
+        text: `Resi ${found.trackingNumber} sudah terverifikasi oleh ${found.verifiedBy} (${found.verifiedAt})`,
       });
       trackingRef.current?.focus();
       return;
@@ -688,7 +791,7 @@ export default function App() {
     setActiveOrderId(found.id);
     setBanner({
       kind: 'info',
-      text: `Resi ${found.trackingNumber} aktif. Scan barcode fisik produk satu per satu.`,
+      text: `Resi ${found.trackingNumber} aktif — scan SKU atau QR produk satu per satu`,
     });
     setTimeout(() => productRef.current?.focus(), 40);
   };
@@ -769,6 +872,7 @@ export default function App() {
       );
 
       return {
+        ...prev,
         products: nextProducts,
         orders: nextOrders,
         mutations: [...newMutations, ...prev.mutations],
@@ -779,7 +883,7 @@ export default function App() {
     playFeedback('complete', soundOn);
     setBanner({
       kind: 'ok',
-      text: `SELESAI! Resi ${order.trackingNumber} terverifikasi oleh ${pic}. Stok alokasi pesanan otomatis berkurang.`,
+      text: `Resi ${order.trackingNumber} selesai diverifikasi oleh ${pic} — stok alokasi otomatis berkurang`,
     });
     setOverrideOpen(false);
     setOverrideReason('');
@@ -800,7 +904,7 @@ export default function App() {
       playFeedback('error', soundOn);
       setBanner({
         kind: 'err',
-        text: `SALAH VARIAN! Barcode "${code}" tidak ada dalam pesanan ${activeOrder.trackingNumber}.`,
+        text: `Barcode "${code}" tidak termasuk dalam pesanan ${activeOrder.trackingNumber}`,
       });
       productRef.current?.focus();
       return;
@@ -811,7 +915,7 @@ export default function App() {
       playFeedback('error', soundOn);
       setBanner({
         kind: 'err',
-        text: `JUMLAH BERLEBIH! "${targetItem.productName}" sudah lengkap (${targetItem.scannedQty}/${targetItem.requiredQty}).`,
+        text: `Jumlah scan melebihi pesanan — "${targetItem.productName}" sudah lengkap (${targetItem.scannedQty}/${targetItem.requiredQty})`,
       });
       productRef.current?.focus();
       return;
@@ -900,76 +1004,85 @@ export default function App() {
     );
   }
 
-  const navItems: { id: ActiveTab; label: string; icon: React.ReactNode; badge?: number; badgeCls?: string }[] = [
+  const navItems: { id: ActiveTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     {
       id: 'verify',
-      label: 'Verifikasi Admin',
+      label: 'Scan Pesanan',
       icon: <ScanBarcode className="w-4 h-4 shrink-0" />,
-      badge: stats.pending,
-      badgeCls: 'bg-amber-100 text-amber-800',
+      badge: stats.pending > 0 ? stats.pending : undefined,
     },
     {
       id: 'orders',
       label: 'Daftar Pesanan',
       icon: <ListChecks className="w-4 h-4 shrink-0" />,
       badge: stats.unprocessed > 0 ? stats.unprocessed : undefined,
-      badgeCls: 'bg-slate-200 text-slate-700',
     },
     {
       id: 'stock',
-      label: 'Stok Alokasi Pesanan',
+      label: 'Stok Alokasi',
       icon: <Boxes className="w-4 h-4 shrink-0" />,
     },
     {
       id: 'audit',
-      label: 'Riwayat & Audit',
+      label: 'Riwayat & Manifest',
       icon: <ClipboardList className="w-4 h-4 shrink-0" />,
-      badge: stats.verified,
-      badgeCls: 'bg-emerald-100 text-emerald-800',
+      badge: stats.verified > 0 ? stats.verified : undefined,
     },
   ];
 
   const pageMeta: Record<ActiveTab, { title: string; subtitle: string }> = {
     verify: {
-      title: 'Stasiun Verifikasi Pesanan',
-      subtitle: 'Scan nomor resi lalu verifikasi fisik barcode botol sebelum paket ke Meja Packing.',
+      title: 'Stasiun Scan Pesanan',
+      subtitle: 'Scan resi lalu verifikasi SKU fisik produk sebelum masuk meja packing',
     },
     orders: {
-      title: 'Daftar Pesanan & Status',
-      subtitle: 'Pisahkan pesanan Belum Diproses, Siap Verifikasi, Terverifikasi, dan Dibatalkan.',
+      title: 'Daftar Pesanan',
+      subtitle: 'Antrean pesanan aktif Shopee & TikTok yang disinkronkan dari Pusat Integrasi',
     },
     stock: {
       title: 'Stok Alokasi Pesanan',
-      subtitle: 'Stok fisik parfum siap jual yang dialokasikan untuk pemenuhan pesanan & log mutasi keluar per resi.',
+      subtitle: 'Pantau stok tersedia, alokasi pesanan aktif, resep bundling, dan log mutasi keluar',
     },
     audit: {
-      title: 'Riwayat & Audit Verifikasi',
-      subtitle: 'Catatan pesanan yang sudah selesai diverifikasi atau dibatalkan pembeli.',
+      title: 'Riwayat & Manifest Kurir',
+      subtitle: 'Rekap pesanan terverifikasi, pembatalan, dan cetak serah terima ekspedisi',
     },
   };
 
+  const activeOrderTotals = activeOrder
+    ? {
+        scanned: activeOrder.items.reduce((s, it) => s + it.scannedQty, 0),
+        required: activeOrder.items.reduce((s, it) => s + it.requiredQty, 0),
+      }
+    : { scanned: 0, required: 0 };
+
+  const hasOrderFilters =
+    orderPlatformFilter !== 'all' || orderExpedisiFilter !== 'all' || orderSearch.trim().length > 0;
+  const hasAuditFilters =
+    auditPlatformFilter !== 'all' || auditExpedisiFilter !== 'all' || auditSearch.trim().length > 0;
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-zinc-50 text-zinc-900 flex flex-col lg:flex-row">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex w-64 flex-col border-r border-slate-200 bg-white shrink-0 justify-between">
+      <aside className="hidden lg:flex w-60 sticky top-0 h-screen flex-col border-r border-zinc-200 bg-white shrink-0 justify-between">
         <div className="p-4 space-y-6">
-          <div className="flex items-center gap-3 px-2 pt-1">
-            <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-              <Warehouse className="w-5 h-5" />
+          <div className="flex items-center gap-2.5 px-2 pt-1">
+            <div className="w-8 h-8 rounded-lg bg-zinc-900 text-white flex items-center justify-center shrink-0">
+              <Warehouse className="w-4 h-4" />
             </div>
-            <div>
-              <div className="text-sm font-extrabold tracking-tight text-slate-900 leading-tight">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold tracking-tight text-zinc-900 leading-tight truncate">
                 GudangKita
               </div>
-              <div className="text-[11px] font-medium text-slate-500">
+              <div className="text-[11px] text-zinc-500 leading-tight">
                 Verifikasi Pesanan
               </div>
             </div>
           </div>
 
           <nav className="space-y-1">
-            <div className="px-2.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Operasional Admin
+            <div className="px-2.5 pb-1.5 text-[11px] font-medium text-zinc-400">
+              Operasional
             </div>
             {navItems.map((n) => {
               const active = activeTab === n.id;
@@ -978,20 +1091,20 @@ export default function App() {
                   key={n.id}
                   type="button"
                   onClick={() => setActiveTab(n.id)}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                     active
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-zinc-900 text-white'
+                      : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5">
-                    {n.icon}
-                    <span>{n.label}</span>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span className={active ? 'text-white' : 'text-zinc-400'}>{n.icon}</span>
+                    <span className="truncate">{n.label}</span>
                   </span>
                   {typeof n.badge === 'number' && (
                     <span
-                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular ${
-                        active ? 'bg-white/20 text-white' : n.badgeCls
+                      className={`font-mono text-[11px] tabular px-1.5 py-0.5 rounded-md ${
+                        active ? 'bg-white/15 text-white' : 'bg-zinc-100 text-zinc-600'
                       }`}
                     >
                       {n.badge}
@@ -1003,32 +1116,36 @@ export default function App() {
           </nav>
         </div>
 
-        <div className="p-4 border-t border-slate-100 space-y-3">
-          <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-[11px]">
-            <span className="text-slate-500 font-medium">Database</span>
-            <span
-              className={`font-bold ${isSupabaseConfigured ? 'text-emerald-700' : 'text-amber-700'}`}
-            >
-              {isSupabaseConfigured ? 'Supabase Aktif' : 'Mode Lokal'}
+        <div className="p-4 border-t border-zinc-100 space-y-2.5">
+          <div className="px-2.5 py-2 rounded-lg bg-zinc-50 border border-zinc-200/80 flex items-center justify-between text-[11px]">
+            <span className="inline-flex items-center gap-1.5 text-zinc-600 font-medium">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${isSupabaseConfigured ? 'bg-emerald-500' : 'bg-amber-500'}`}
+              />
+              <span>{isSupabaseConfigured ? 'Supabase aktif' : 'Mode lokal'}</span>
             </span>
+            <span className="font-mono text-[10px] text-zinc-400">10m sync</span>
           </div>
-          <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs">
-            <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <input
-              type="text"
-              value={adminName}
-              onChange={(e) => setAdminName(e.target.value)}
-              aria-label="Nama Admin"
-              className="w-full bg-transparent font-semibold text-slate-800 focus:outline-none"
-            />
-          </label>
+
+          <div className="px-2.5 py-2 rounded-lg border border-zinc-200/80 bg-white flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-md bg-zinc-100 text-zinc-600 flex items-center justify-center shrink-0">
+              <UserCheck className="w-3.5 h-3.5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-medium text-zinc-900 truncate">{adminName}</div>
+              {session.email && (
+                <div className="text-[11px] text-zinc-400 truncate">{session.email}</div>
+              )}
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-700 cursor-pointer"
+            className="w-full h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-xs font-medium text-zinc-600 transition-colors cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Keluar Sesi</span>
+            <span>Keluar</span>
           </button>
         </div>
       </aside>
@@ -1036,17 +1153,17 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 bg-white border-b border-slate-200">
-          <div className="px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="lg:hidden w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
+        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-zinc-200">
+          <div className="px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="lg:hidden w-8 h-8 rounded-lg bg-zinc-900 text-white flex items-center justify-center shrink-0">
                 <PackageCheck className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 truncate">
+                <h1 className="text-sm font-semibold tracking-tight text-zinc-900 truncate">
                   {pageMeta[activeTab].title}
                 </h1>
-                <p className="hidden sm:block text-[11px] text-slate-500 truncate">
+                <p className="hidden sm:block text-xs text-zinc-500 truncate">
                   {pageMeta[activeTab].subtitle}
                 </p>
               </div>
@@ -1056,28 +1173,31 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleToggleSound}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
                   soundOn
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border-slate-200 bg-white text-slate-500'
+                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-800'
+                    : 'border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50'
                 }`}
               >
                 {soundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                <span className="hidden sm:inline">{soundOn ? 'Beep ON' : 'Mute'}</span>
+                <span className="hidden sm:inline">{soundOn ? 'Suara aktif' : 'Senyap'}</span>
               </button>
-              <button
-                type="button"
-                onClick={handleResetDemo}
-                title="Reset data demo"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Reset</span>
-              </button>
+              {!isSupabaseConfigured && (
+                <button
+                  type="button"
+                  onClick={handleResetDemo}
+                  title="Reset data lokal"
+                  className="h-8 inline-flex items-center gap-1 px-2.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-600 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Reset lokal</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleLogout}
-                className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700 cursor-pointer"
+                aria-label="Keluar"
+                className="lg:hidden h-8 inline-flex items-center justify-center px-2.5 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-600 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
               </button>
@@ -1085,16 +1205,16 @@ export default function App() {
           </div>
 
           {/* Mobile Horizontal Nav */}
-          <nav className="lg:hidden flex items-center gap-1 px-3 pb-2 overflow-x-auto border-t border-slate-100 pt-2">
+          <nav className="lg:hidden flex items-center gap-1 px-3 py-2 overflow-x-auto border-t border-zinc-100">
             {navItems.map((n) => (
               <button
                 key={n.id}
                 type="button"
                 onClick={() => setActiveTab(n.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                className={`h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   activeTab === n.id
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600'
+                    ? 'bg-zinc-900 text-white'
+                    : 'bg-zinc-100 text-zinc-600'
                 }`}
               >
                 {n.icon}
@@ -1104,17 +1224,32 @@ export default function App() {
           </nav>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
-          {/* TAB 1: VERIFIKASI ADMIN (MATCHING SCAN PESANAN REFERENCE) */}
+        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-5">
+          {/* TAB 1: VERIFIKASI ADMIN (SCAN PESANAN) */}
           {activeTab === 'verify' && (
             <div className="space-y-5">
-              {/* Top Card: Scan Pesanan (2 inline inputs) */}
-              <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-                <h2 className="text-base font-extrabold text-slate-900 text-center">
-                  Scan Pesanan
-                </h2>
+              {/* Top Card: Scan Input Bar */}
+              <section className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        activeOrder && activeOrder.status === 'pending' ? 'bg-teal-600' : 'bg-emerald-500'
+                      }`}
+                    />
+                    <h2 className="text-sm font-semibold text-zinc-900">
+                      {activeOrder && activeOrder.status === 'pending'
+                        ? `Scan produk untuk resi ${activeOrder.trackingNumber || activeOrder.orderId}`
+                        : 'Siap scan paket berikutnya'}
+                    </h2>
+                  </div>
+                  <div className="text-xs text-zinc-500 tabular">
+                    Antrean siap verifikasi:{' '}
+                    <span className="font-mono font-semibold text-zinc-900">{stats.pending}</span>
+                  </div>
+                </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
@@ -1123,9 +1258,12 @@ export default function App() {
                   >
                     <label
                       htmlFor="vp-resi-input"
-                      className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5"
+                      className="flex items-center justify-between text-xs font-medium text-zinc-700 mb-1.5"
                     >
-                      Nomor Resi / Paket
+                      <span>Nomor resi atau order ID</span>
+                      <kbd className="px-1.5 py-0.5 rounded border border-zinc-200 bg-zinc-50 font-mono text-[10px] text-zinc-400">
+                        Enter
+                      </kbd>
                     </label>
                     <input
                       ref={trackingRef}
@@ -1133,9 +1271,9 @@ export default function App() {
                       type="text"
                       value={trackingInput}
                       onChange={(e) => setTrackingInput(e.target.value)}
-                      placeholder="Harap Isi Nomor Resi / Nomor"
+                      placeholder="Scan atau ketik nomor resi"
                       autoFocus
-                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 font-mono text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500"
+                      className="w-full h-11 px-3.5 rounded-xl border border-zinc-200 bg-zinc-50 font-mono text-xs font-medium text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 transition-colors"
                     />
                   </form>
 
@@ -1147,9 +1285,12 @@ export default function App() {
                   >
                     <label
                       htmlFor="vp-sku-input"
-                      className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5"
+                      className="flex items-center justify-between text-xs font-medium text-zinc-700 mb-1.5"
                     >
-                      SKU Gudang
+                      <span>SKU atau QR produk</span>
+                      <kbd className="px-1.5 py-0.5 rounded border border-zinc-200 bg-zinc-50 font-mono text-[10px] text-zinc-400">
+                        Enter
+                      </kbd>
                     </label>
                     <input
                       ref={productRef}
@@ -1157,52 +1298,54 @@ export default function App() {
                       type="text"
                       value={productInput}
                       onChange={(e) => setProductInput(e.target.value)}
-                      placeholder="Scan SKU / QR Produk"
-                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 font-mono text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500"
+                      placeholder="Scan barcode atau QR botol"
+                      className="w-full h-11 px-3.5 rounded-xl border border-zinc-200 bg-zinc-50 font-mono text-xs font-medium text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 transition-colors"
                     />
                   </form>
                 </div>
 
-                {/* Quick demo chips */}
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-slate-400">Uji resi:</span>
-                    {pendingQueue.map((o) => (
-                      <button
-                        key={o.id}
-                        type="button"
-                        onClick={() => openOrderByTracking(o.trackingNumber)}
-                        className="px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 font-mono font-semibold text-slate-700 cursor-pointer"
-                      >
-                        {o.trackingNumber}
-                      </button>
-                    ))}
-                  </div>
-                  {activeOrder && activeOrder.status === 'pending' && (
+                {/* Quick demo chips: HANYA muncul di mode lokal, dibatasi maks 5 */}
+                {!isSupabaseConfigured && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1 border-t border-zinc-100">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-slate-400">Simulasi botol:</span>
-                      {state.products.map((p) => (
+                      <span className="text-zinc-400">Contoh resi lokal:</span>
+                      {pendingQueue.slice(0, 5).map((o) => (
                         <button
-                          key={p.id}
+                          key={o.id}
                           type="button"
-                          onClick={() => scanProductBarcode(p.barcode)}
-                          className="px-2 py-0.5 rounded-md border border-indigo-200 bg-indigo-50/60 hover:bg-indigo-100 text-indigo-800 font-medium cursor-pointer"
+                          onClick={() => openOrderByTracking(o.trackingNumber)}
+                          className="px-2 py-0.5 rounded-md border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 font-mono font-medium text-zinc-700 cursor-pointer"
                         >
-                          {p.sku}
+                          {o.trackingNumber}
                         </button>
                       ))}
                     </div>
-                  )}
-                </div>
+                    {activeOrder && activeOrder.status === 'pending' && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-zinc-400">Contoh SKU:</span>
+                        {state.products.slice(0, 5).map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => scanProductBarcode(p.barcode)}
+                            className="px-2 py-0.5 rounded-md border border-teal-200 bg-teal-50/70 hover:bg-teal-100 text-teal-800 font-mono font-medium cursor-pointer"
+                          >
+                            {p.sku}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {banner && (
                   <div
-                    className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                    className={`px-3.5 py-2.5 rounded-xl border text-xs font-medium flex items-center gap-2 ${
                       banner.kind === 'ok'
                         ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                         : banner.kind === 'err'
                           ? 'bg-rose-50 border-rose-200 text-rose-800'
-                          : 'bg-slate-100 border-slate-200 text-slate-800'
+                          : 'bg-zinc-100 border-zinc-200 text-zinc-800'
                     }`}
                   >
                     {banner.kind === 'ok' ? (
@@ -1210,67 +1353,88 @@ export default function App() {
                     ) : banner.kind === 'err' ? (
                       <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
                     ) : (
-                      <ScanBarcode className="w-4 h-4 shrink-0 text-slate-600" />
+                      <ScanBarcode className="w-4 h-4 shrink-0 text-zinc-600" />
                     )}
                     <span>{banner.text}</span>
                   </div>
                 )}
               </section>
 
-              {/* Bottom 2-Column Split: Scan Saat Ini (Left) & Riwayat Pemeriksaan (Right) */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+              {/* Bottom 2-Column Split (Bounded height: h-[460px]) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
                 {/* Left: Scan Saat Ini */}
-                <section className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden flex flex-col min-h-[420px]">
-                  <div className="p-5 border-b border-slate-100 space-y-3">
+                <section className="lg:col-span-7 bg-white border border-zinc-200 rounded-2xl shadow-xs overflow-hidden flex flex-col h-[460px]">
+                  <div className="p-5 border-b border-zinc-100 space-y-3 shrink-0">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-sm font-extrabold text-slate-900">Scan Saat Ini</h3>
-                      {activeOrder && activeOrder.status === 'pending' && (
-                        <button
-                          type="button"
-                          onClick={() => setOverrideOpen((v) => !v)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer"
-                        >
-                          <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-                          <span>Override</span>
-                        </button>
-                      )}
+                      <div>
+                        <h3 className="text-sm font-semibold text-zinc-900">Scan Saat Ini</h3>
+                        {activeOrder && (
+                          <div className="text-xs text-zinc-500 mt-0.5 truncate">
+                            {activeOrder.buyerName} · {PLATFORM_LABEL[activeOrder.platform] || activeOrder.platform} ·{' '}
+                            {activeOrder.expedisi === '-' ? 'Kurir marketplace' : activeOrder.expedisi}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {activeOrder && (
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium ${STATUS_META[activeOrder.status].badge}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${STATUS_META[activeOrder.status].dot}`} />
+                            <span>{STATUS_META[activeOrder.status].label}</span>
+                          </span>
+                        )}
+                        {activeOrder && activeOrder.status === 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => setOverrideOpen((v) => !v)}
+                            className="h-7 inline-flex items-center gap-1 px-2.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-[11px] font-medium text-zinc-700 transition-colors cursor-pointer"
+                          >
+                            <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Override</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-3 text-xs">
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Nomor Resi
-                        </div>
-                        <div className="font-mono font-extrabold text-indigo-700 mt-0.5 truncate">
-                          {activeOrder ? activeOrder.trackingNumber || activeOrder.orderId : '--'}
-                        </div>
+                    <div className="flex items-center justify-between gap-3 pt-1">
+                      <div className="font-mono text-sm font-semibold text-teal-700 truncate">
+                        {activeOrder ? activeOrder.trackingNumber || activeOrder.orderId : '—'}
                       </div>
-                      {activeOrder && (
-                        <span
-                          className={`px-2.5 py-1 rounded-full border text-[11px] font-bold shrink-0 ${STATUS_META[activeOrder.status].badge}`}
-                        >
-                          {STATUS_META[activeOrder.status].label}
-                        </span>
+                      {activeOrder && activeOrderTotals.required > 0 && (
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <div className="w-28 h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+                            <div
+                              className="h-full bg-teal-600 transition-[width] duration-200"
+                              style={{
+                                width: `${Math.min(100, Math.round((activeOrderTotals.scanned / activeOrderTotals.required) * 100))}%`,
+                              }}
+                            />
+                          </div>
+                          <span className="font-mono text-xs font-medium text-zinc-600 tabular">
+                            {activeOrderTotals.scanned}/{activeOrderTotals.required} unit
+                          </span>
+                        </div>
                       )}
                     </div>
                   </div>
 
                   {overrideOpen && activeOrder && activeOrder.status === 'pending' && (
-                    <div className="px-5 py-3 bg-amber-50/70 border-b border-amber-200 text-xs space-y-2">
-                      <div className="font-bold text-amber-900">Konfirmasi Manual Supervisor</div>
+                    <div className="px-5 py-3 bg-amber-50/70 border-b border-amber-200 text-xs space-y-2 shrink-0">
+                      <div className="font-medium text-amber-900">Konfirmasi manual supervisor</div>
                       <div className="flex gap-2">
                         <input
                           type="text"
                           value={overrideReason}
                           onChange={(e) => setOverrideReason(e.target.value)}
                           placeholder="Alasan (mis. barcode botol rusak)"
-                          className="flex-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-slate-900"
+                          className="flex-1 h-8 px-3 rounded-lg border border-amber-300 bg-white text-zinc-900 focus:outline-none focus:border-amber-500"
                         />
                         <button
                           type="button"
                           disabled={!overrideReason.trim()}
                           onClick={() => completeOrder(activeOrder, true, overrideReason.trim())}
-                          className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white font-bold cursor-pointer"
+                          className="h-8 px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white font-medium cursor-pointer"
                         >
                           Sahkan
                         </button>
@@ -1278,45 +1442,45 @@ export default function App() {
                     </div>
                   )}
 
-                  <div className="bg-slate-50 border-b border-slate-100 px-5 py-2.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    <span>SKU</span>
-                    <span>Jumlah</span>
+                  <div className="bg-zinc-50 border-b border-zinc-100 px-5 py-2 flex items-center justify-between text-xs font-medium text-zinc-500 shrink-0">
+                    <span>Produk &amp; SKU</span>
+                    <span>Terverifikasi</span>
                   </div>
 
                   {!activeOrder ? (
                     <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2">
-                      <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center">
-                        <ScanBarcode className="w-6 h-6" />
+                      <div className="w-11 h-11 rounded-xl bg-zinc-100 text-zinc-400 flex items-center justify-center">
+                        <ScanBarcode className="w-5 h-5" />
                       </div>
-                      <div className="text-sm font-bold text-slate-800">Tidak Ada Riwayat Scan</div>
-                      <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
-                        Harap hubungkan Scanner ke Komputer &amp; Scan Paket terlebih dahulu untuk mulai memproses inventaris.
+                      <div className="text-sm font-medium text-zinc-800">Belum ada paket aktif</div>
+                      <p className="text-xs text-zinc-500 max-w-xs leading-relaxed">
+                        Scan nomor resi pada kolom kiri atas atau pilih pesanan dari tab Daftar Pesanan.
                       </p>
                     </div>
                   ) : (
-                    <div className="divide-y divide-slate-100 flex-1 overflow-y-auto">
+                    <div className="divide-y divide-zinc-100 flex-1 overflow-y-auto">
                       {activeOrder.items.map((it) => {
                         const done = it.scannedQty >= it.requiredQty;
                         return (
                           <div
                             key={it.id}
-                            className={`px-5 py-3.5 flex items-center justify-between gap-3 ${
-                              done ? 'bg-emerald-50/50' : 'bg-white'
+                            className={`px-5 py-3.5 flex items-center justify-between gap-4 transition-colors ${
+                              done ? 'bg-emerald-50/40' : 'bg-white'
                             }`}
                           >
                             <div className="min-w-0">
-                              <div className="font-mono text-xs font-bold text-slate-900 truncate">
+                              <div className="font-mono text-xs font-semibold text-zinc-900 truncate">
                                 {it.sku}
                               </div>
-                              <div className="text-[11px] text-slate-500 truncate">
+                              <div className="text-xs text-zinc-500 mt-0.5 line-clamp-2">
                                 {it.productName}
                               </div>
                             </div>
                             <span
-                              className={`px-3 py-1 rounded-lg font-mono text-xs font-extrabold tabular shrink-0 ${
+                              className={`px-2.5 py-1 rounded-lg font-mono text-xs font-semibold tabular shrink-0 ${
                                 done
                                   ? 'bg-emerald-600 text-white'
-                                  : 'bg-slate-100 text-slate-900 border border-slate-200'
+                                  : 'bg-zinc-100 text-zinc-900 border border-zinc-200'
                               }`}
                             >
                               {it.scannedQty}/{it.requiredQty}
@@ -1329,56 +1493,54 @@ export default function App() {
                 </section>
 
                 {/* Right: Riwayat Pemeriksaan */}
-                <section className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden flex flex-col min-h-[420px]">
-                  <div className="p-5 border-b border-slate-100">
-                    <h3 className="text-sm font-extrabold text-slate-900">Riwayat Pemeriksaan</h3>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-3">
-                      Sudah Diperiksa
+                <section className="lg:col-span-5 bg-white border border-zinc-200 rounded-2xl shadow-xs overflow-hidden flex flex-col h-[460px]">
+                  <div className="p-5 border-b border-zinc-100 flex items-end justify-between gap-3 shrink-0">
+                    <div>
+                      <h3 className="text-sm font-semibold text-zinc-900">Riwayat Pemeriksaan</h3>
+                      <div className="text-xs text-zinc-500 mt-0.5">Paket selesai diverifikasi</div>
                     </div>
-                    <div className="text-4xl font-extrabold text-indigo-700 tabular leading-none mt-1">
+                    <div className="text-3xl font-semibold text-teal-700 font-mono tabular leading-none">
                       {stats.verified}
                     </div>
                   </div>
 
-                  <div className="overflow-x-auto flex-1">
+                  <div className="overflow-auto flex-1">
                     <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          <th className="py-2.5 px-4 w-10">#</th>
-                          <th className="py-2.5 px-3">Nomor Resi</th>
-                          <th className="py-2.5 px-3">SKU</th>
-                          <th className="py-2.5 px-4 text-right">Total Jumlah</th>
+                      <thead className="sticky top-0 z-10 bg-zinc-50 border-b border-zinc-100">
+                        <tr className="text-zinc-500 font-medium">
+                          <th className="py-2.5 px-4 w-10 font-medium">#</th>
+                          <th className="py-2.5 px-3 font-medium">Resi</th>
+                          <th className="py-2.5 px-3 font-medium">SKU</th>
+                          <th className="py-2.5 px-4 text-right font-medium">Qty</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {state.orders
-                          .filter((o) => o.status === 'verified')
-                          .map((o, idx) => {
-                            const skuList = o.items.map((i) => i.sku).join(', ');
-                            const totalQty = o.items.reduce((sum, i) => sum + i.requiredQty, 0);
-                            return (
-                              <tr
-                                key={o.id}
-                                onClick={() => setActiveOrderId(o.id)}
-                                className="hover:bg-slate-50 cursor-pointer"
-                              >
-                                <td className="py-3 px-4 text-slate-400 tabular">{idx + 1}</td>
-                                <td className="py-3 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
-                                  {o.trackingNumber}
-                                </td>
-                                <td className="py-3 px-3 font-mono text-slate-600 max-w-[180px] truncate">
-                                  {skuList}
-                                </td>
-                                <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 tabular">
-                                  {totalQty}
-                                </td>
-                              </tr>
-                            );
-                          })}
+                      <tbody className="divide-y divide-zinc-100">
+                        {verifiedOrdersList.map((o, idx) => {
+                          const skuList = o.items.map((i) => i.sku).join(', ');
+                          const totalQty = o.items.reduce((sum, i) => sum + i.requiredQty, 0);
+                          return (
+                            <tr
+                              key={o.id}
+                              onClick={() => setActiveOrderId(o.id)}
+                              className="hover:bg-zinc-50 transition-colors cursor-pointer"
+                            >
+                              <td className="py-2.5 px-4 text-zinc-400 font-mono tabular">{idx + 1}</td>
+                              <td className="py-2.5 px-3 font-mono font-medium text-zinc-900 whitespace-nowrap">
+                                {o.trackingNumber}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-zinc-600 max-w-[140px] truncate">
+                                {skuList}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono font-semibold text-zinc-900 tabular">
+                                {totalQty}
+                              </td>
+                            </tr>
+                          );
+                        })}
                         {stats.verified === 0 && (
                           <tr>
-                            <td colSpan={4} className="py-10 text-center text-slate-400">
-                              Belum ada pesanan yang selesai diperiksa.
+                            <td colSpan={4} className="py-12 text-center text-zinc-400">
+                              Belum ada pesanan yang selesai diverifikasi.
                             </td>
                           </tr>
                         )}
@@ -1390,103 +1552,132 @@ export default function App() {
             </div>
           )}
 
-          {/* TAB 2: DAFTAR PESANAN (DENGAN PEMISAHAN STATUS) */}
+          {/* TAB 2: DAFTAR PESANAN */}
           {activeTab === 'orders' && (
-            <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <section className="bg-white border border-zinc-200 rounded-2xl shadow-xs overflow-hidden">
+              {/* Row 1: Status Tabs + Sync Controls */}
+              <div className="p-4 sm:px-5 border-b border-zinc-100 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1 text-xs">
                   {([
-                    { id: 'pending', label: `Siap Verifikasi (${stats.pending})` },
-                    { id: 'unprocessed', label: `Belum Diproses (${stats.unprocessed})` },
-                    { id: 'verified', label: `Terverifikasi (${stats.verified})` },
-                    { id: 'cancelled', label: `Dibatalkan (${stats.cancelled})` },
-                    { id: 'all', label: `Semua (${state.orders.length})` },
-                  ] as const).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setOrderStatusFilter(tab.id)}
-                      className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                        orderStatusFilter === tab.id
-                          ? 'bg-slate-900 text-white'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
+                    { id: 'pending', label: 'Siap Verifikasi', count: stats.pending },
+                    { id: 'unprocessed', label: 'Belum Diproses', count: stats.unprocessed },
+                    { id: 'verified', label: 'Terverifikasi', count: stats.verified },
+                    { id: 'cancelled', label: 'Dibatalkan', count: stats.cancelled },
+                    { id: 'all', label: 'Semua', count: state.orders.length },
+                  ] as const).map((tab) => {
+                    const active = orderStatusFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setOrderStatusFilter(tab.id)}
+                        className={`h-8 inline-flex items-center gap-1.5 px-3 rounded-lg font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-zinc-900 text-white'
+                            : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span
+                          className={`font-mono text-[11px] tabular ${
+                            active ? 'text-zinc-300' : 'text-zinc-400'
+                          }`}
+                        >
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="inline-flex items-center gap-1.5">
                     <input
                       type="date"
                       value={syncFromDate}
                       onChange={(e) => setSyncFromDate(e.target.value)}
                       aria-label="Tanggal awal"
-                      className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
+                      className="h-8 px-2 rounded-lg border border-zinc-200 bg-white text-zinc-700 font-mono text-[11px] focus:outline-none focus:border-teal-600"
                     />
-                    <span className="text-slate-400">s.d.</span>
+                    <span className="text-zinc-400">–</span>
                     <input
                       type="date"
                       value={syncToDate}
                       onChange={(e) => setSyncToDate(e.target.value)}
                       aria-label="Tanggal akhir"
-                      className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
+                      className="h-8 px-2 rounded-lg border border-zinc-200 bg-white text-zinc-700 font-mono text-[11px] focus:outline-none focus:border-teal-600"
                     />
                   </div>
                   <button
                     type="button"
                     disabled={syncingOrders}
                     onClick={handleSyncOrders}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-xs font-semibold text-indigo-800 cursor-pointer whitespace-nowrap"
+                    className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-xs font-medium text-white transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncingOrders ? 'animate-spin' : ''}`} />
                     <span>{syncingOrders ? 'Menarik...' : 'Tarik Pesanan'}</span>
                   </button>
-                  <select
-                    value={orderPlatformFilter}
-                    onChange={(e) => setOrderPlatformFilter(e.target.value)}
-                    aria-label="Filter platform"
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
-                  >
-                    <option value="all">Semua Platform</option>
-                    <option value="shopee">Shopee</option>
-                    <option value="tiktok_shop">TikTok Shop</option>
-                    <option value="tokopedia">Tokopedia</option>
-                    <option value="lazada">Lazada</option>
-                    <option value="whatsapp">WhatsApp</option>
-                  </select>
-                  <select
-                    value={orderExpedisiFilter}
-                    onChange={(e) => setOrderExpedisiFilter(e.target.value)}
-                    aria-label="Filter ekspedisi"
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
-                  >
-                    <option value="all">Semua Ekspedisi</option>
-                    <option value="-">Kurir marketplace (-)</option>
-                    {expedisiOptions.map((exp) => (
-                      <option key={exp} value={exp}>
-                        {exp}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={orderSearch}
-                      onChange={(e) => setOrderSearch(e.target.value)}
-                      placeholder="Cari resi / order / pembeli..."
-                      className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs w-52"
-                    />
-                  </div>
                 </div>
+              </div>
+
+              {/* Row 2: Search & Filter Bar */}
+              <div className="px-4 sm:px-5 py-3 bg-zinc-50/60 border-b border-zinc-200 flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[220px]">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={orderSearch}
+                    onChange={(e) => setOrderSearch(e.target.value)}
+                    placeholder="Cari resi, order ID, atau pembeli"
+                    className="w-full h-8 pl-8 pr-3 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-teal-600"
+                  />
+                </div>
+                <select
+                  value={orderPlatformFilter}
+                  onChange={(e) => setOrderPlatformFilter(e.target.value)}
+                  aria-label="Filter platform"
+                  className="h-8 px-2.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 focus:outline-none focus:border-teal-600"
+                >
+                  <option value="all">Semua platform</option>
+                  <option value="shopee">Shopee</option>
+                  <option value="tiktok_shop">TikTok Shop</option>
+                  <option value="tokopedia">Tokopedia</option>
+                  <option value="lazada">Lazada</option>
+                  <option value="whatsapp">WhatsApp</option>
+                </select>
+                <select
+                  value={orderExpedisiFilter}
+                  onChange={(e) => setOrderExpedisiFilter(e.target.value)}
+                  aria-label="Filter ekspedisi"
+                  className="h-8 px-2.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 focus:outline-none focus:border-teal-600"
+                >
+                  <option value="all">Semua ekspedisi</option>
+                  <option value="-">Kurir marketplace</option>
+                  {expedisiOptions.map((exp) => (
+                    <option key={exp} value={exp}>
+                      {exp}
+                    </option>
+                  ))}
+                </select>
+                {hasOrderFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrderSearch('');
+                      setOrderPlatformFilter('all');
+                      setOrderExpedisiFilter('all');
+                    }}
+                    className="h-8 inline-flex items-center gap-1 px-2.5 rounded-lg text-xs font-medium text-zinc-600 hover:bg-zinc-200/70 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Reset</span>
+                  </button>
+                )}
               </div>
 
               {syncNotice && (
                 <div
-                  className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                  className={`mx-4 sm:mx-5 mt-3 px-3.5 py-2.5 rounded-xl border text-xs font-medium flex items-center gap-2 ${
                     syncNotice.kind === 'ok'
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                       : 'bg-rose-50 border-rose-200 text-rose-800'
@@ -1501,47 +1692,47 @@ export default function App() {
                 </div>
               )}
 
-              <div className="border border-slate-200 rounded-xl overflow-x-auto">
+              <div className="max-h-[540px] overflow-auto">
                 <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 whitespace-nowrap">
-                      <th className="py-3 pl-4 pr-3">No. Resi &amp; Order</th>
-                      <th className="py-3 px-3">Platform &amp; Ekspedisi</th>
-                      <th className="py-3 px-3 min-w-[180px]">Isi Paket</th>
-                      <th className="py-3 px-3">Status</th>
-                      <th className="py-3 pl-3 pr-4 text-right w-28">Aksi</th>
+                  <thead className="sticky top-0 z-10 bg-zinc-50 border-b border-zinc-200">
+                    <tr className="text-zinc-500 whitespace-nowrap">
+                      <th className="py-2.5 pl-5 pr-3 font-medium">Resi &amp; Order</th>
+                      <th className="py-2.5 px-3 font-medium">Platform &amp; Ekspedisi</th>
+                      <th className="py-2.5 px-3 min-w-[220px] font-medium">Isi Paket</th>
+                      <th className="py-2.5 px-3 font-medium">Status</th>
+                      <th className="py-2.5 pl-3 pr-5 text-right w-28 font-medium">Aksi</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredOrders.length === 0 ? (
+                  <tbody className="divide-y divide-zinc-100">
+                    {paginatedOrders.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-10 text-center text-slate-400">
-                          Tidak ada pesanan pada filter status ini.
+                        <td colSpan={5} className="py-12 text-center text-zinc-400">
+                          Tidak ada pesanan pada filter ini.
                         </td>
                       </tr>
                     ) : (
-                      filteredOrders.map((o) => (
-                        <tr key={o.id} className="hover:bg-slate-50/70 align-middle">
-                          <td className="py-3 pl-4 pr-3 max-w-[210px]">
-                            <div className="font-mono font-bold text-slate-900 truncate">
+                      paginatedOrders.map((o) => (
+                        <tr key={o.id} className="hover:bg-zinc-50/80 transition-colors align-middle">
+                          <td className="py-3 pl-5 pr-3 max-w-[220px]">
+                            <div className="font-mono font-semibold text-zinc-900 truncate">
                               {o.trackingNumber || 'Belum ada resi'}
                             </div>
-                            <div className="text-[11px] text-slate-500 truncate">
-                              {o.buyerName} • <span className="font-mono">{o.orderId}</span>
+                            <div className="text-[11px] text-zinc-500 truncate mt-0.5">
+                              {o.buyerName} · <span className="font-mono">{o.orderId}</span>
                             </div>
                           </td>
-                          <td className="py-3 px-3 text-slate-700 whitespace-nowrap max-w-[150px]">
-                            <div className="font-medium">{PLATFORM_LABEL[o.platform]}</div>
-                            <div className={`text-[11px] truncate ${o.expedisi === '-' ? 'text-slate-400' : 'text-slate-500'}`}>
+                          <td className="py-3 px-3 text-zinc-700 whitespace-nowrap max-w-[160px]">
+                            <div className="font-medium text-zinc-900">{PLATFORM_LABEL[o.platform]}</div>
+                            <div className={`text-[11px] truncate mt-0.5 ${o.expedisi === '-' ? 'text-zinc-400' : 'text-zinc-500'}`}>
                               {o.expedisi === '-' ? 'Kurir marketplace' : o.expedisi}
                             </div>
                           </td>
-                          <td className="py-3 px-3 text-slate-700 min-w-[180px] max-w-[300px]">
+                          <td className="py-3 px-3 text-zinc-700 min-w-[220px] max-w-[360px]">
                             <div className="space-y-1">
                               {o.items.map((it) => (
                                 <div key={it.id} className="tabular leading-snug line-clamp-2">
-                                  <span className="font-medium text-slate-800">{it.productName}</span>{' '}
-                                  <span className="font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                                  <span className="text-zinc-800">{it.productName}</span>{' '}
+                                  <span className="font-mono text-[11px] text-zinc-500 whitespace-nowrap">
                                     ({it.scannedQty}/{it.requiredQty})
                                   </span>
                                 </div>
@@ -1550,26 +1741,27 @@ export default function App() {
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap">
                             <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide border whitespace-nowrap ${
+                              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium border whitespace-nowrap ${
                                 STATUS_META[o.status].badge
                               }`}
                             >
-                              {STATUS_META[o.status].label}
+                              <span className={`w-1.5 h-1.5 rounded-full ${STATUS_META[o.status].dot}`} />
+                              <span>{STATUS_META[o.status].label}</span>
                             </span>
                           </td>
-                          <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap w-28">
+                          <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap w-28">
                             {o.status === 'pending' ? (
                               <button
                                 type="button"
                                 onClick={() => openOrderByTracking(o.trackingNumber)}
-                                className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                                className="h-7 inline-flex items-center justify-center px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
                               >
                                 Buka Scan
                               </button>
                             ) : o.status === 'unprocessed' ? (
-                              <span className="text-[11px] text-slate-400 whitespace-nowrap">Proses di Gurita dulu</span>
+                              <span className="text-[11px] text-zinc-400 whitespace-nowrap">Menunggu resi</span>
                             ) : (
-                              <span className="text-[11px] text-slate-500 whitespace-nowrap">{o.verifiedBy || '-'}</span>
+                              <span className="text-[11px] text-zinc-500 whitespace-nowrap">{o.verifiedBy || '—'}</span>
                             )}
                           </td>
                         </tr>
@@ -1578,55 +1770,91 @@ export default function App() {
                   </tbody>
                 </table>
               </div>
+
+              <TablePagination
+                totalItems={filteredOrders.length}
+                page={orderPage}
+                pageSize={orderPageSize}
+                onPageChange={setOrderPage}
+                onPageSizeChange={setOrderPageSize}
+                itemLabel="pesanan"
+              />
             </section>
           )}
 
           {/* TAB 3: STOK ALOKASI PESANAN */}
           {activeTab === 'stock' && (
             <div className="space-y-5">
-              {/* 3 Ringkasan Stok ala BigSeller */}
+              {/* 3 Ringkasan Stok ala BigSeller — quiet neutral cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white border border-emerald-200 rounded-2xl p-4 shadow-xs">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                    Tersedia (Siap Jual)
+                <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-xs">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    <span>Tersedia (siap jual)</span>
                   </div>
-                  <div className="text-2xl font-extrabold text-emerald-700 tabular mt-1">
+                  <div className="text-2xl font-semibold text-emerald-700 font-mono tabular mt-1.5">
                     {allocatedStock.totalAvailable}
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Fisik dikurangi pesanan aktif
+                  <div className="text-[11px] text-zinc-400 mt-0.5">
+                    Stok fisik dikurangi pesanan aktif
                   </div>
                 </div>
-                <div className="bg-white border border-amber-200 rounded-2xl p-4 shadow-xs">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
-                    Dialokasikan (Terkunci)
+                <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-xs">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                    <span>Dialokasikan (terkunci)</span>
                   </div>
-                  <div className="text-2xl font-extrabold text-amber-700 tabular mt-1">
+                  <div className="text-2xl font-semibold text-amber-700 font-mono tabular mt-1.5">
                     {allocatedStock.totalAllocated}
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
+                  <div className="text-[11px] text-zinc-400 mt-0.5">
                     Pesanan Belum Diproses &amp; Siap Verifikasi
                   </div>
                 </div>
-                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    Fisik Gudang (On-Hand)
+                <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-xs">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+                    <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
+                    <span>Fisik gudang (on-hand)</span>
                   </div>
-                  <div className="text-2xl font-extrabold text-slate-900 tabular mt-1">
+                  <div className="text-2xl font-semibold text-zinc-900 font-mono tabular mt-1.5">
                     {stats.totalStock}
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Berkurang saat scan verifikasi selesai
+                  <div className="text-[11px] text-zinc-400 mt-0.5">
+                    Berkurang otomatis saat scan selesai
                   </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-8">
-                <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-sm font-bold text-slate-900">Master Stok Alokasi Pesanan</h2>
-                    <div className="flex items-center gap-2 text-xs">
+              {/* Full-width Sub-Tabbed Workspace */}
+              <section className="bg-white border border-zinc-200 rounded-2xl shadow-xs overflow-hidden">
+                <div className="px-4 sm:px-5 pt-3 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-1 text-xs -mb-px">
+                    {([
+                      { id: 'sku', label: 'Daftar SKU', count: state.products.length },
+                      { id: 'bundle', label: 'Mapping Bundling', count: (state.bundles ?? []).length },
+                      { id: 'mutations', label: 'Log Mutasi Keluar', count: state.mutations.length },
+                    ] as const).map((t) => {
+                      const active = stockSubTab === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setStockSubTab(t.id)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-2.5 border-b-2 font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'border-zinc-900 text-zinc-900'
+                              : 'border-transparent text-zinc-500 hover:text-zinc-800'
+                          }`}
+                        >
+                          <span>{t.label}</span>
+                          <span className="font-mono text-[11px] text-zinc-400 tabular">{t.count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {stockSubTab === 'sku' && (
+                    <div className="flex flex-wrap items-center gap-2 pb-2.5 text-xs">
                       <input
                         ref={csvInputRef}
                         type="file"
@@ -1636,9 +1864,21 @@ export default function App() {
                       />
                       <button
                         type="button"
+                        onClick={() => setShowAddSkuForm((v) => !v)}
+                        className={`h-8 inline-flex items-center gap-1.5 px-3 rounded-lg border font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          showAddSkuForm
+                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            : 'border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700'
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Tambah SKU</span>
+                      </button>
+                      <button
+                        type="button"
                         disabled={syncingProducts}
                         onClick={handleSyncProductsFromPI}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-semibold cursor-pointer whitespace-nowrap"
+                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${syncingProducts ? 'animate-spin' : ''}`} />
                         <span>{syncingProducts ? 'Menarik...' : 'Tarik SKU'}</span>
@@ -1646,7 +1886,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleDownloadProductTemplate}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer whitespace-nowrap"
+                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>Template CSV</span>
@@ -1655,388 +1895,463 @@ export default function App() {
                         type="button"
                         disabled={importingCsv}
                         onClick={() => csvInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-indigo-800 font-semibold cursor-pointer whitespace-nowrap"
+                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-60 text-zinc-700 font-medium transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <Upload className="w-3.5 h-3.5" />
                         <span>{importingCsv ? 'Mengimpor...' : 'Import CSV'}</span>
                       </button>
                     </div>
-                  </div>
-
-                  {csvNotice && (
-                    <div
-                      className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
-                        csvNotice.kind === 'ok'
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                          : 'bg-rose-50 border-rose-200 text-rose-800'
-                      }`}
-                    >
-                      {csvNotice.kind === 'ok' ? (
-                        <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-                      ) : (
-                        <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
-                      )}
-                      <span>{csvNotice.text}</span>
-                    </div>
                   )}
-                  <form onSubmit={handleAddProduct} className="grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
-                    <input
-                      type="text"
-                      required
-                      value={newSku}
-                      onChange={(e) => setNewSku(e.target.value)}
-                      placeholder="SKU / QR Produk"
-                      className="sm:col-span-4 min-w-0 px-3 py-2 rounded-lg border border-slate-200 font-mono"
-                    />
-                    <input
-                      type="text"
-                      required
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                      placeholder="Nama Produk Jadi"
-                      className="sm:col-span-4 min-w-0 px-3 py-2 rounded-lg border border-slate-200"
-                    />
-                    <div className="sm:col-span-4 flex items-center gap-1.5 min-w-0">
-                      <input
-                        type="number"
-                        min="0"
-                        required
-                        value={newStock}
-                        onChange={(e) => setNewStock(e.target.value)}
-                        className="w-16 shrink-0 px-2 py-2 rounded-lg border border-slate-200 tabular font-semibold text-center"
-                      />
-                      <button
-                        type="submit"
-                        className="flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer whitespace-nowrap"
-                      >
-                        <Plus className="w-3.5 h-3.5 shrink-0" />
-                        <span>Tambah</span>
-                      </button>
-                    </div>
-                  </form>
+                </div>
 
-                  <div className="border border-slate-200 rounded-xl overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 whitespace-nowrap">
-                          <th className="py-2.5 px-3.5">Produk &amp; SKU / QR</th>
-                          <th className="py-2.5 px-3 text-right">Tersedia</th>
-                          <th className="py-2.5 px-3 text-right">Dialokasikan</th>
-                          <th className="py-2.5 px-3.5 text-right">Fisik</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {state.products.map((p) => {
-                          const locked = allocatedStock.byId.get(p.id) ?? 0;
-                          const available = p.stock - locked;
-                          const shortage = available < 0;
-                          return (
-                            <tr key={p.id} className="hover:bg-slate-50/70">
-                              <td className="py-3 px-3.5">
-                                <div className="font-bold text-slate-900">{p.name}</div>
-                                <div className="text-[11px] text-slate-500 font-mono">{p.sku}</div>
-                              </td>
-                              <td className="py-3 px-3 text-right whitespace-nowrap">
-                                <span
-                                  className={`inline-block px-2 py-0.5 rounded-md border font-mono font-bold tabular ${
-                                    shortage
-                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  }`}
-                                >
-                                  {Math.max(0, available)}
-                                </span>
-                                {shortage && (
-                                  <div className="text-[10px] font-semibold text-rose-600 mt-0.5">
-                                    Kurang {Math.abs(available)}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="py-3 px-3 text-right whitespace-nowrap">
-                                <span
-                                  className={`inline-block px-2 py-0.5 rounded-md border font-mono font-bold tabular ${
-                                    locked > 0
-                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                      : 'bg-slate-50 text-slate-400 border-slate-200'
-                                  }`}
-                                >
-                                  {locked}
-                                </span>
-                              </td>
-                              <td className="py-3 px-3.5 text-right whitespace-nowrap">
-                                <span className="inline-block px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono font-bold text-slate-900 tabular">
-                                  {p.stock}
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                        {state.products.length === 0 && (
-                          <tr>
-                            <td colSpan={4} className="py-10 text-center text-slate-400">
-                              Belum ada data SKU. Tambahkan manual, Tarik SKU, atau gunakan Import CSV di atas.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-
-                {/* Mapping SKU Bundling */}
-                <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4 mt-5">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <Layers className="w-4 h-4 text-indigo-600" />
-                      <span>Mapping SKU Bundling</span>
-                    </h2>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Pecah 1 SKU paket (mis. twinpack) menjadi botol fisik komponennya agar stok <strong>Dialokasikan</strong> &amp; potongan saat scan akurat.
-                    </p>
-                  </div>
-
-                  {bundleNotice && (
-                    <div
-                      className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
-                        bundleNotice.kind === 'ok'
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                          : 'bg-rose-50 border-rose-200 text-rose-800'
-                      }`}
-                    >
-                      {bundleNotice.kind === 'ok' ? (
-                        <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-                      ) : (
-                        <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
-                      )}
-                      <span>{bundleNotice.text}</span>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleAddBundleComponent} className="grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
-                    <input
-                      type="text"
-                      required
-                      value={bundleSkuInput}
-                      onChange={(e) => setBundleSkuInput(e.target.value)}
-                      placeholder="SKU Bundling (mis. SP-TWINPACK-01)"
-                      className="sm:col-span-4 px-3 py-2 rounded-lg border border-slate-200 font-mono"
-                    />
-                    <select
-                      required
-                      value={bundleCompId}
-                      onChange={(e) => setBundleCompId(e.target.value)}
-                      className="sm:col-span-5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-800"
-                    >
-                      <option value="">Pilih Komponen Botol Fisik...</option>
-                      {state.products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.sku} — {p.name}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="sm:col-span-3 flex gap-1.5">
-                      <input
-                        type="number"
-                        min="1"
-                        required
-                        value={bundleQtyInput}
-                        onChange={(e) => setBundleQtyInput(e.target.value)}
-                        title="Qty per 1 paket"
-                        className="w-16 px-2.5 py-2 rounded-lg border border-slate-200 tabular font-semibold"
-                      />
-                      <button
-                        type="submit"
-                        className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Simpan</span>
-                      </button>
-                    </div>
-                  </form>
-
-                  <div className="border border-slate-200 rounded-xl overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 whitespace-nowrap">
-                          <th className="py-2.5 px-3.5">SKU Bundling</th>
-                          <th className="py-2.5 px-3.5">Komponen Botol Fisik</th>
-                          <th className="py-2.5 px-3 text-right">Qty / Paket</th>
-                          <th className="py-2.5 px-3 text-right">Aksi</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {(state.bundles ?? []).map((bc) => {
-                          const prod = state.products.find((p) => p.id === bc.componentProductId);
-                          return (
-                            <tr key={bc.id} className="hover:bg-slate-50/70">
-                              <td className="py-2.5 px-3.5 font-mono font-bold text-indigo-700 whitespace-nowrap">
-                                {bc.bundleSku}
-                              </td>
-                              <td className="py-2.5 px-3.5 text-slate-800">
-                                {prod ? (
-                                  <>
-                                    <span className="font-semibold">{prod.name}</span>{' '}
-                                    <span className="font-mono text-[11px] text-slate-500">({prod.sku})</span>
-                                  </>
-                                ) : (
-                                  <span className="text-slate-400 font-mono">{bc.componentProductId}</span>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 tabular whitespace-nowrap">
-                                {bc.qtyPerBundle}×
-                              </td>
-                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteBundleComponent(bc)}
-                                  title="Hapus komponen"
-                                  className="inline-flex items-center justify-center p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                        {(state.bundles ?? []).length === 0 && (
-                          <tr>
-                            <td colSpan={4} className="py-8 text-center text-slate-400">
-                              Belum ada mapping SKU bundling.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              </div>
-
-              <div className="lg:col-span-4">
-                <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900">Log Mutasi Keluar Otomatis</h2>
-                    <p className="text-[11px] text-slate-500">
-                      Tercatat otomatis setiap kali pesanan lolos verifikasi Divisi Admin.
-                    </p>
-                  </div>
-                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl max-h-[460px] overflow-y-auto">
-                    {state.mutations.map((m) => (
-                      <div key={m.id} className="p-3.5 text-xs space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-slate-900">{m.productName}</span>
-                          <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-mono font-bold tabular">
-                            -{m.quantity}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 font-mono">
-                          Resi: {m.referenceTracking || '-'} • Oleh: {m.adminName}
-                        </div>
-                        <div className="text-[10px] text-slate-400">
-                          {m.note} • {m.createdAt}
-                        </div>
+                {/* SUB-TAB A: DAFTAR SKU */}
+                {stockSubTab === 'sku' && (
+                  <>
+                    <div className="px-4 sm:px-5 py-3 bg-zinc-50/60 border-b border-zinc-200 flex flex-wrap items-center gap-2">
+                      <div className="relative flex-1 min-w-[220px]">
+                        <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={stockSearch}
+                          onChange={(e) => setStockSearch(e.target.value)}
+                          placeholder="Cari SKU atau nama produk"
+                          className="w-full h-8 pl-8 pr-3 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-teal-600"
+                        />
                       </div>
-                    ))}
-                  </div>
-                </section>
-              </div>
-              </div>
+                      <select
+                        value={stockFilter}
+                        onChange={(e) => setStockFilter(e.target.value as 'all' | 'allocated' | 'shortage')}
+                        aria-label="Filter kondisi stok"
+                        className="h-8 px-2.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 focus:outline-none focus:border-teal-600"
+                      >
+                        <option value="all">Semua SKU</option>
+                        <option value="allocated">Ada alokasi pesanan</option>
+                        <option value="shortage">Stok kurang</option>
+                      </select>
+                      {(stockSearch || stockFilter !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStockSearch('');
+                            setStockFilter('all');
+                          }}
+                          className="h-8 inline-flex items-center gap-1 px-2.5 rounded-lg text-xs font-medium text-zinc-600 hover:bg-zinc-200/70 transition-colors cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Reset</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {showAddSkuForm && (
+                      <form
+                        onSubmit={async (e) => {
+                          await handleAddProduct(e);
+                          setShowAddSkuForm(false);
+                        }}
+                        className="px-4 sm:px-5 py-3.5 bg-zinc-50 border-b border-zinc-200 grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs items-center"
+                      >
+                        <input
+                          type="text"
+                          required
+                          value={newSku}
+                          onChange={(e) => setNewSku(e.target.value)}
+                          placeholder="SKU / QR Produk"
+                          className="sm:col-span-4 h-9 px-3 rounded-lg border border-zinc-200 bg-white font-mono text-zinc-900 focus:outline-none focus:border-teal-600"
+                        />
+                        <input
+                          type="text"
+                          required
+                          value={newName}
+                          onChange={(e) => setNewName(e.target.value)}
+                          placeholder="Nama produk jadi"
+                          className="sm:col-span-5 h-9 px-3 rounded-lg border border-zinc-200 bg-white text-zinc-900 focus:outline-none focus:border-teal-600"
+                        />
+                        <div className="sm:col-span-3 flex items-center gap-2">
+                          <input
+                            type="number"
+                            min="0"
+                            required
+                            value={newStock}
+                            onChange={(e) => setNewStock(e.target.value)}
+                            aria-label="Stok awal"
+                            className="w-20 h-9 px-2.5 rounded-lg border border-zinc-200 bg-white font-mono tabular font-medium text-center focus:outline-none focus:border-teal-600"
+                          />
+                          <button
+                            type="submit"
+                            className="flex-1 h-9 inline-flex items-center justify-center gap-1 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer whitespace-nowrap"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Simpan</span>
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {csvNotice && (
+                      <div
+                        className={`mx-4 sm:mx-5 mt-3 px-3.5 py-2.5 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+                          csvNotice.kind === 'ok'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : 'bg-rose-50 border-rose-200 text-rose-800'
+                        }`}
+                      >
+                        {csvNotice.kind === 'ok' ? (
+                          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                        ) : (
+                          <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                        )}
+                        <span>{csvNotice.text}</span>
+                      </div>
+                    )}
+
+                    <div className="max-h-[520px] overflow-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="sticky top-0 z-10 bg-zinc-50 border-b border-zinc-200">
+                          <tr className="text-zinc-500 whitespace-nowrap">
+                            <th className="py-2.5 pl-5 pr-3 font-medium">Produk &amp; SKU</th>
+                            <th className="py-2.5 px-3 text-right font-medium w-32">Tersedia</th>
+                            <th className="py-2.5 px-3 text-right font-medium w-32">Dialokasikan</th>
+                            <th className="py-2.5 pl-3 pr-5 text-right font-medium w-28">Fisik</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-100">
+                          {paginatedProducts.map((p) => {
+                            const locked = allocatedStock.byId.get(p.id) ?? 0;
+                            const available = p.stock - locked;
+                            const shortage = available < 0;
+                            return (
+                              <tr key={p.id} className="hover:bg-zinc-50/80 transition-colors">
+                                <td className="py-3 pl-5 pr-3">
+                                  <div className="font-medium text-zinc-900">{p.name}</div>
+                                  <div className="text-[11px] text-zinc-500 font-mono mt-0.5">{p.sku}</div>
+                                </td>
+                                <td className="py-3 px-3 text-right whitespace-nowrap">
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded-md border font-mono font-semibold tabular ${
+                                      shortage
+                                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                        : 'bg-emerald-50 text-emerald-800 border-emerald-200/80'
+                                    }`}
+                                  >
+                                    {Math.max(0, available)}
+                                  </span>
+                                  {shortage && (
+                                    <div className="text-[10px] font-medium text-rose-600 mt-0.5">
+                                      Kurang {Math.abs(available)}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-3 px-3 text-right whitespace-nowrap">
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded-md border font-mono font-semibold tabular ${
+                                      locked > 0
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                                        : 'bg-zinc-50 text-zinc-400 border-zinc-200'
+                                    }`}
+                                  >
+                                    {locked}
+                                  </span>
+                                </td>
+                                <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                                  <span className="inline-block px-2.5 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 font-mono font-semibold text-zinc-900 tabular">
+                                    {p.stock}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          {paginatedProducts.length === 0 && (
+                            <tr>
+                              <td colSpan={4} className="py-12 text-center text-zinc-400">
+                                {state.products.length === 0
+                                  ? 'Belum ada data SKU — gunakan Tarik SKU, Tambah SKU, atau Import CSV.'
+                                  : 'Tidak ada SKU yang cocok dengan pencarian.'}
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <TablePagination
+                      totalItems={filteredProducts.length}
+                      page={stockPage}
+                      pageSize={stockPageSize}
+                      onPageChange={setStockPage}
+                      onPageSizeChange={setStockPageSize}
+                      itemLabel="SKU"
+                    />
+                  </>
+                )}
+
+                {/* SUB-TAB B: MAPPING SKU BUNDLING */}
+                {stockSubTab === 'bundle' && (
+                  <>
+                    <div className="p-4 sm:px-5 bg-zinc-50/60 border-b border-zinc-200 space-y-3">
+                      <p className="text-xs text-zinc-500">
+                        Pecah 1 SKU paket (mis. twinpack atau buy 1 get 1) ke komponen botol fisiknya agar alokasi dan potongan stok saat scan akurat.
+                      </p>
+
+                      {bundleNotice && (
+                        <div
+                          className={`px-3.5 py-2.5 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+                            bundleNotice.kind === 'ok'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                              : 'bg-rose-50 border-rose-200 text-rose-800'
+                          }`}
+                        >
+                          {bundleNotice.kind === 'ok' ? (
+                            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                          )}
+                          <span>{bundleNotice.text}</span>
+                        </div>
+                      )}
+
+                      <form onSubmit={handleAddBundleComponent} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
+                        <input
+                          type="text"
+                          required
+                          value={bundleSkuInput}
+                          onChange={(e) => setBundleSkuInput(e.target.value)}
+                          placeholder="SKU Bundling (mis. SP-TWINPACK-01)"
+                          className="sm:col-span-4 h-9 px-3 rounded-lg border border-zinc-200 bg-white font-mono text-zinc-900 focus:outline-none focus:border-teal-600"
+                        />
+                        <select
+                          required
+                          value={bundleCompId}
+                          onChange={(e) => setBundleCompId(e.target.value)}
+                          className="sm:col-span-5 h-9 px-3 rounded-lg border border-zinc-200 bg-white text-zinc-800 focus:outline-none focus:border-teal-600"
+                        >
+                          <option value="">Pilih komponen botol fisik</option>
+                          {state.products.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.sku} — {p.name}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="sm:col-span-3 flex items-center gap-2">
+                          <input
+                            type="number"
+                            min="1"
+                            required
+                            value={bundleQtyInput}
+                            onChange={(e) => setBundleQtyInput(e.target.value)}
+                            title="Qty per 1 paket"
+                            className="w-20 h-9 px-2.5 rounded-lg border border-zinc-200 bg-white font-mono tabular font-medium text-center focus:outline-none focus:border-teal-600"
+                          />
+                          <button
+                            type="submit"
+                            className="flex-1 h-9 inline-flex items-center justify-center gap-1 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer whitespace-nowrap"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Simpan</span>
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+
+                    <div className="max-h-[480px] overflow-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="sticky top-0 z-10 bg-zinc-50 border-b border-zinc-200">
+                          <tr className="text-zinc-500 whitespace-nowrap">
+                            <th className="py-2.5 pl-5 pr-3 font-medium">SKU Bundling</th>
+                            <th className="py-2.5 px-3 font-medium">Komponen Botol Fisik</th>
+                            <th className="py-2.5 px-3 text-right font-medium w-28">Qty / Paket</th>
+                            <th className="py-2.5 pl-3 pr-5 text-right font-medium w-20">Hapus</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-100">
+                          {paginatedBundles.map((bc) => {
+                            const prod = state.products.find((p) => p.id === bc.componentProductId);
+                            return (
+                              <tr key={bc.id} className="hover:bg-zinc-50/80 transition-colors">
+                                <td className="py-3 pl-5 pr-3 font-mono font-semibold text-teal-700 whitespace-nowrap">
+                                  {bc.bundleSku}
+                                </td>
+                                <td className="py-3 px-3 text-zinc-800">
+                                  {prod ? (
+                                    <>
+                                      <span className="font-medium">{prod.name}</span>{' '}
+                                      <span className="font-mono text-[11px] text-zinc-500">({prod.sku})</span>
+                                    </>
+                                  ) : (
+                                    <span className="text-zinc-400 font-mono">{bc.componentProductId}</span>
+                                  )}
+                                </td>
+                                <td className="py-3 px-3 text-right font-mono font-semibold text-zinc-900 tabular whitespace-nowrap">
+                                  {bc.qtyPerBundle}×
+                                </td>
+                                <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteBundleComponent(bc)}
+                                    title="Hapus komponen"
+                                    className="inline-flex items-center justify-center p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          {(state.bundles ?? []).length === 0 && (
+                            <tr>
+                              <td colSpan={4} className="py-12 text-center text-zinc-400">
+                                <div className="inline-flex flex-col items-center gap-1.5">
+                                  <Layers className="w-5 h-5 text-zinc-300" />
+                                  <span>Belum ada mapping SKU bundling.</span>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <TablePagination
+                      totalItems={(state.bundles ?? []).length}
+                      page={bundlePage}
+                      pageSize={bundlePageSize}
+                      onPageChange={setBundlePage}
+                      onPageSizeChange={setBundlePageSize}
+                      itemLabel="mapping"
+                    />
+                  </>
+                )}
+
+                {/* SUB-TAB C: LOG MUTASI KELUAR */}
+                {stockSubTab === 'mutations' && (
+                  <>
+                    <div className="px-4 sm:px-5 py-3 bg-zinc-50/60 border-b border-zinc-200 flex flex-wrap items-center gap-2">
+                      <div className="relative flex-1 min-w-[220px]">
+                        <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={mutationSearch}
+                          onChange={(e) => setMutationSearch(e.target.value)}
+                          placeholder="Cari resi, SKU, produk, atau admin"
+                          className="w-full h-8 pl-8 pr-3 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-teal-600"
+                        />
+                      </div>
+                      {mutationSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setMutationSearch('')}
+                          className="h-8 inline-flex items-center gap-1 px-2.5 rounded-lg text-xs font-medium text-zinc-600 hover:bg-zinc-200/70 transition-colors cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Reset</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="max-h-[520px] overflow-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="sticky top-0 z-10 bg-zinc-50 border-b border-zinc-200">
+                          <tr className="text-zinc-500 whitespace-nowrap">
+                            <th className="py-2.5 pl-5 pr-3 font-medium">Waktu</th>
+                            <th className="py-2.5 px-3 font-medium">Produk &amp; SKU</th>
+                            <th className="py-2.5 px-3 text-right font-medium w-20">Qty</th>
+                            <th className="py-2.5 px-3 font-medium">Resi</th>
+                            <th className="py-2.5 pl-3 pr-5 font-medium">Admin &amp; Catatan</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-100">
+                          {paginatedMutations.map((m) => (
+                            <tr key={m.id} className="hover:bg-zinc-50/80 transition-colors">
+                              <td className="py-3 pl-5 pr-3 text-zinc-500 whitespace-nowrap font-mono text-[11px]">
+                                {m.createdAt}
+                              </td>
+                              <td className="py-3 px-3">
+                                <div className="font-medium text-zinc-900">{m.productName}</div>
+                                <div className="text-[11px] text-zinc-500 font-mono mt-0.5">{m.sku}</div>
+                              </td>
+                              <td className="py-3 px-3 text-right whitespace-nowrap">
+                                <span className="inline-block px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200/80 font-mono font-semibold tabular">
+                                  -{m.quantity}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 font-mono text-zinc-700 whitespace-nowrap">
+                                {m.referenceTracking || '—'}
+                              </td>
+                              <td className="py-3 pl-3 pr-5 text-zinc-600">
+                                <div className="font-medium text-zinc-800">{m.adminName}</div>
+                                <div className="text-[11px] text-zinc-400">{m.note}</div>
+                              </td>
+                            </tr>
+                          ))}
+                          {paginatedMutations.length === 0 && (
+                            <tr>
+                              <td colSpan={5} className="py-12 text-center text-zinc-400">
+                                Belum ada log mutasi keluar.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <TablePagination
+                      totalItems={filteredMutations.length}
+                      page={mutationPage}
+                      pageSize={mutationPageSize}
+                      onPageChange={setMutationPage}
+                      onPageSizeChange={setMutationPageSize}
+                      itemLabel="mutasi"
+                    />
+                  </>
+                )}
+              </section>
             </div>
           )}
 
           {/* TAB 4: RIWAYAT & AUDIT / MANIFEST SERAH TERIMA KURIR */}
           {activeTab === 'audit' && (
-            <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+            <section className="bg-white border border-zinc-200 rounded-2xl shadow-xs overflow-hidden">
               {/* Printable Manifest Header */}
-              <div className="hidden print-only border-b border-slate-300 pb-3 mb-3">
-                <div className="text-lg font-extrabold text-slate-900">
+              <div className="hidden print-only border-b border-zinc-300 pb-3 mb-3">
+                <div className="text-lg font-semibold text-zinc-900">
                   Manifest Serah Terima Kurir — GudangKita
                 </div>
-                <div className="text-xs text-slate-600 mt-1">
-                  Dicetak: {nowWibLabel()} • Platform: {auditPlatformFilter === 'all' ? 'Semua' : PLATFORM_LABEL[auditPlatformFilter] || auditPlatformFilter} • Ekspedisi: {auditExpedisiFilter === 'all' ? 'Semua' : auditExpedisiFilter} • Total Paket Terverifikasi: {manifestStats.totalPackages} ({manifestStats.totalUnits} unit)
+                <div className="text-xs text-zinc-600 mt-1">
+                  Dicetak: {nowWibLabel()} · Platform:{' '}
+                  {auditPlatformFilter === 'all'
+                    ? 'Semua'
+                    : PLATFORM_LABEL[auditPlatformFilter] || auditPlatformFilter}{' '}
+                  · Ekspedisi: {auditExpedisiFilter === 'all' ? 'Semua' : auditExpedisiFilter} · Total Paket Terverifikasi:{' '}
+                  {manifestStats.totalPackages} ({manifestStats.totalUnits} unit)
                 </div>
               </div>
 
-              {/* Manifest Summary Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 no-print">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 px-4 py-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                    Paket Siap Serah Terima
+              {/* Clean Summary + Action Row */}
+              <div className="p-4 sm:px-5 border-b border-zinc-100 flex flex-wrap items-center justify-between gap-4 no-print">
+                <div className="flex flex-wrap items-center gap-6">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-xs text-zinc-500">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      <span>Paket siap serah terima</span>
+                    </div>
+                    <div className="text-2xl font-semibold text-zinc-900 font-mono tabular mt-0.5">
+                      {manifestStats.totalPackages}
+                    </div>
                   </div>
-                  <div className="text-xl font-extrabold text-emerald-800 tabular mt-0.5">
-                    {manifestStats.totalPackages}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    Total Botol / Unit
-                  </div>
-                  <div className="text-xl font-extrabold text-slate-900 tabular mt-0.5">
-                    {manifestStats.totalUnits}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    Filter Platform
-                  </div>
-                  <div className="text-sm font-bold text-slate-900 mt-1 truncate">
-                    {auditPlatformFilter === 'all' ? 'Semua Platform' : PLATFORM_LABEL[auditPlatformFilter] || auditPlatformFilter}
+                  <div className="h-8 w-px bg-zinc-200 hidden sm:block" />
+                  <div>
+                    <div className="text-xs text-zinc-500">Total botol / unit</div>
+                    <div className="text-2xl font-semibold text-zinc-900 font-mono tabular mt-0.5">
+                      {manifestStats.totalUnits}
+                    </div>
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    Filter Ekspedisi
-                  </div>
-                  <div className="text-sm font-bold text-slate-900 mt-1 truncate">
-                    {auditExpedisiFilter === 'all' ? 'Semua Ekspedisi' : auditExpedisiFilter}
-                  </div>
-                </div>
-              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 no-print">
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={auditPlatformFilter}
-                    onChange={(e) => setAuditPlatformFilter(e.target.value)}
-                    aria-label="Filter platform manifest"
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
-                  >
-                    <option value="all">Semua Platform</option>
-                    <option value="shopee">Shopee</option>
-                    <option value="tiktok_shop">TikTok Shop</option>
-                    <option value="tokopedia">Tokopedia</option>
-                    <option value="lazada">Lazada</option>
-                    <option value="whatsapp">WhatsApp</option>
-                  </select>
-                  <select
-                    value={auditExpedisiFilter}
-                    onChange={(e) => setAuditExpedisiFilter(e.target.value)}
-                    aria-label="Filter ekspedisi manifest"
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
-                  >
-                    <option value="all">Semua Ekspedisi</option>
-                    <option value="-">Kurir marketplace (-)</option>
-                    {expedisiOptions.map((exp) => (
-                      <option key={exp} value={exp}>
-                        {exp}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={auditSearch}
-                      onChange={(e) => setAuditSearch(e.target.value)}
-                      placeholder="Cari resi / pembeli / admin..."
-                      className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs w-56"
-                    />
-                  </div>
-                </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+                    className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-white transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>Cetak Manifest</span>
@@ -2044,7 +2359,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleExportCsv}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                    className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Ekspor CSV</span>
@@ -2052,63 +2367,187 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="border border-slate-200 rounded-xl overflow-x-auto">
+              {/* Filter Bar */}
+              <div className="px-4 sm:px-5 py-3 bg-zinc-50/60 border-b border-zinc-200 flex flex-wrap items-center gap-2 no-print">
+                <div className="relative flex-1 min-w-[220px]">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder="Cari resi, pembeli, atau admin"
+                    className="w-full h-8 pl-8 pr-3 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-teal-600"
+                  />
+                </div>
+                <select
+                  value={auditPlatformFilter}
+                  onChange={(e) => setAuditPlatformFilter(e.target.value)}
+                  aria-label="Filter platform manifest"
+                  className="h-8 px-2.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 focus:outline-none focus:border-teal-600"
+                >
+                  <option value="all">Semua platform</option>
+                  <option value="shopee">Shopee</option>
+                  <option value="tiktok_shop">TikTok Shop</option>
+                  <option value="tokopedia">Tokopedia</option>
+                  <option value="lazada">Lazada</option>
+                  <option value="whatsapp">WhatsApp</option>
+                </select>
+                <select
+                  value={auditExpedisiFilter}
+                  onChange={(e) => setAuditExpedisiFilter(e.target.value)}
+                  aria-label="Filter ekspedisi manifest"
+                  className="h-8 px-2.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 focus:outline-none focus:border-teal-600"
+                >
+                  <option value="all">Semua ekspedisi</option>
+                  <option value="-">Kurir marketplace</option>
+                  {expedisiOptions.map((exp) => (
+                    <option key={exp} value={exp}>
+                      {exp}
+                    </option>
+                  ))}
+                </select>
+                {hasAuditFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuditSearch('');
+                      setAuditPlatformFilter('all');
+                      setAuditExpedisiFilter('all');
+                    }}
+                    className="h-8 inline-flex items-center gap-1 px-2.5 rounded-lg text-xs font-medium text-zinc-600 hover:bg-zinc-200/70 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Reset</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Screen Table (Paginated + Bounded Scroll) */}
+              <div className="max-h-[540px] overflow-auto no-print">
                 <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
-                      <th className="py-3 px-4">No. Resi &amp; Order</th>
-                      <th className="py-3 px-4">Platform / Ekspedisi</th>
-                      <th className="py-3 px-4">Isi Paket</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Admin &amp; Waktu</th>
+                  <thead className="sticky top-0 z-10 bg-zinc-50 border-b border-zinc-200">
+                    <tr className="text-zinc-500 whitespace-nowrap">
+                      <th className="py-2.5 pl-5 pr-3 font-medium">Resi &amp; Pembeli</th>
+                      <th className="py-2.5 px-3 font-medium">Platform &amp; Ekspedisi</th>
+                      <th className="py-2.5 px-3 min-w-[220px] font-medium">Isi Paket</th>
+                      <th className="py-2.5 px-3 font-medium">Status</th>
+                      <th className="py-2.5 pl-3 pr-5 font-medium">Admin &amp; Waktu</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredAudit.map((o) => (
-                      <tr key={o.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4">
-                          <div className="font-mono font-bold text-slate-900">{o.trackingNumber}</div>
-                          <div className="text-[11px] text-slate-500">{o.buyerName}</div>
-                        </td>
-                        <td className="py-3 px-4 text-slate-700">
-                          <div>{PLATFORM_LABEL[o.platform]}</div>
-                          <div className="text-[11px] text-slate-500">{o.expedisi}</div>
-                        </td>
-                        <td className="py-3 px-4 text-slate-700">
-                          {o.items.map((it) => (
-                            <div key={it.id} className="tabular">
-                              {it.productName} ({it.scannedQty}/{it.requiredQty})
-                            </div>
-                          ))}
-                        </td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
-                              STATUS_META[o.status].badge
-                            }`}
-                          >
-                            {STATUS_META[o.status].label}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-slate-600">
-                          <div className="font-semibold text-slate-800">{o.verifiedBy || '-'}</div>
-                          <div className="text-[11px] text-slate-400">{o.verifiedAt || '-'}</div>
+                  <tbody className="divide-y divide-zinc-100">
+                    {paginatedAudit.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-12 text-center text-zinc-400">
+                          Belum ada riwayat verifikasi atau pembatalan pada filter ini.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      paginatedAudit.map((o) => (
+                        <tr key={o.id} className="hover:bg-zinc-50/80 transition-colors">
+                          <td className="py-3 pl-5 pr-3 max-w-[220px]">
+                            <div className="font-mono font-semibold text-zinc-900 truncate">
+                              {o.trackingNumber || o.orderId}
+                            </div>
+                            <div className="text-[11px] text-zinc-500 truncate mt-0.5">{o.buyerName}</div>
+                          </td>
+                          <td className="py-3 px-3 text-zinc-700 whitespace-nowrap">
+                            <div className="font-medium text-zinc-900">{PLATFORM_LABEL[o.platform]}</div>
+                            <div className="text-[11px] text-zinc-500 mt-0.5">
+                              {o.expedisi === '-' ? 'Kurir marketplace' : o.expedisi}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-zinc-700 min-w-[220px] max-w-[360px]">
+                            <div className="space-y-1">
+                              {o.items.map((it) => (
+                                <div key={it.id} className="tabular leading-snug line-clamp-2">
+                                  <span className="text-zinc-800">{it.productName}</span>{' '}
+                                  <span className="font-mono text-[11px] text-zinc-500 whitespace-nowrap">
+                                    ({it.scannedQty}/{it.requiredQty})
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium border whitespace-nowrap ${
+                                STATUS_META[o.status].badge
+                              }`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${STATUS_META[o.status].dot}`} />
+                              <span>{STATUS_META[o.status].label}</span>
+                            </span>
+                          </td>
+                          <td className="py-3 pl-3 pr-5 text-zinc-600 whitespace-nowrap">
+                            <div className="font-medium text-zinc-800">{o.verifiedBy || '—'}</div>
+                            <div className="text-[11px] text-zinc-400 font-mono mt-0.5">{o.verifiedAt || '—'}</div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
 
+              <TablePagination
+                totalItems={filteredAudit.length}
+                page={auditPage}
+                pageSize={auditPageSize}
+                onPageChange={setAuditPage}
+                onPageSizeChange={setAuditPageSize}
+                itemLabel="riwayat"
+              />
+
+              {/* Full Unpaginated Table strictly for Print Manifest */}
+              <table className="hidden print-table w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-zinc-300 text-zinc-700">
+                    <th className="py-2 px-2 font-semibold">#</th>
+                    <th className="py-2 px-2 font-semibold">No. Resi &amp; Pembeli</th>
+                    <th className="py-2 px-2 font-semibold">Platform / Ekspedisi</th>
+                    <th className="py-2 px-2 font-semibold">Isi Paket</th>
+                    <th className="py-2 px-2 font-semibold">Status</th>
+                    <th className="py-2 px-2 font-semibold">Admin &amp; Waktu</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200">
+                  {filteredAudit.map((o, idx) => (
+                    <tr key={`print-${o.id}`}>
+                      <td className="py-2 px-2 font-mono tabular">{idx + 1}</td>
+                      <td className="py-2 px-2">
+                        <div className="font-mono font-semibold">{o.trackingNumber || o.orderId}</div>
+                        <div className="text-[11px] text-zinc-600">{o.buyerName}</div>
+                      </td>
+                      <td className="py-2 px-2">
+                        <div>{PLATFORM_LABEL[o.platform]}</div>
+                        <div className="text-[11px] text-zinc-600">{o.expedisi}</div>
+                      </td>
+                      <td className="py-2 px-2">
+                        {o.items.map((it) => (
+                          <div key={`pi-${it.id}`} className="tabular">
+                            {it.productName} ({it.scannedQty}/{it.requiredQty})
+                          </div>
+                        ))}
+                      </td>
+                      <td className="py-2 px-2">{STATUS_META[o.status].label}</td>
+                      <td className="py-2 px-2">
+                        <div>{o.verifiedBy || '—'}</div>
+                        <div className="text-[11px] text-zinc-600">{o.verifiedAt || '—'}</div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
               {/* Printable Signature Block */}
-              <div className="hidden print-only pt-10 grid grid-cols-2 gap-12 text-xs text-slate-700">
+              <div className="hidden print-only pt-10 grid grid-cols-2 gap-12 text-xs text-zinc-700">
                 <div className="text-center">
                   <div className="mb-16 font-semibold">Diserahkan oleh (Admin Gudang)</div>
-                  <div className="border-t border-slate-400 pt-1">( {adminName || '_______________'} )</div>
+                  <div className="border-t border-zinc-400 pt-1">( {adminName || '_______________'} )</div>
                 </div>
                 <div className="text-center">
                   <div className="mb-16 font-semibold">Diterima oleh (Kurir Ekspedisi)</div>
-                  <div className="border-t border-slate-400 pt-1">( ___________________ )</div>
+                  <div className="border-t border-zinc-400 pt-1">( ___________________ )</div>
                 </div>
               </div>
             </section>

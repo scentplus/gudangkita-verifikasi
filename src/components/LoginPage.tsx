@@ -160,34 +160,34 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-      <div className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-7 shadow-xs space-y-6">
-        <div className="text-center space-y-2.5">
-          <div className="mx-auto w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center">
-            <Warehouse className="w-6 h-6" />
+    <div className="min-h-screen bg-zinc-50 flex items-center justify-center p-6">
+      <div className="w-full max-w-sm bg-white border border-zinc-200 rounded-2xl p-6 shadow-xs space-y-6">
+        <div className="space-y-3">
+          <div className="w-10 h-10 rounded-xl bg-zinc-900 text-white flex items-center justify-center">
+            <Warehouse className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
+            <h1 className="text-lg font-semibold tracking-tight text-zinc-900">
               GudangKita Verifikasi
             </h1>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
               {isSupabaseConfigured
-                ? 'Masuk dengan akun email Divisi Admin (Supabase Auth).'
-                : 'Masuk dengan akun Divisi Admin untuk memulai scan verifikasi pesanan.'}
+                ? 'Masuk menggunakan akun Divisi Admin untuk memulai scan resi & verifikasi paket'
+                : 'Masuk dengan akun Divisi Admin untuk mode lokal'}
             </p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           <div>
-            <label htmlFor="gk-username" className="block font-semibold text-slate-700 mb-1.5">
-              {isSupabaseConfigured ? 'Email Admin' : 'Username'}
+            <label htmlFor="gk-username" className="block font-medium text-zinc-700 mb-1.5">
+              {isSupabaseConfigured ? 'Email admin' : 'Username'}
             </label>
             <div className="relative">
               {isSupabaseConfigured ? (
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Mail className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               ) : (
-                <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <UserIcon className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               )}
               <input
                 id="gk-username"
@@ -196,32 +196,32 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                 autoFocus
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder={isSupabaseConfigured ? 'admin@scentplus.id' : 'Masukkan username'}
-                className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 font-medium focus:outline-none focus:bg-white focus:border-slate-900"
+                placeholder={isSupabaseConfigured ? 'admin@scentplus.id' : 'Username'}
+                className="w-full h-10 pl-9 pr-3 rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-900 font-medium placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 transition-colors"
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="gk-password" className="block font-semibold text-slate-700 mb-1.5">
+            <label htmlFor="gk-password" className="block font-medium text-zinc-700 mb-1.5">
               Password
             </label>
             <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Lock className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 id="gk-password"
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Masukkan password"
-                className="w-full h-11 pl-10 pr-10 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 font-medium focus:outline-none focus:bg-white focus:border-slate-900"
+                placeholder="Kata sandi"
+                className="w-full h-10 pl-9 pr-10 rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-900 font-medium placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 transition-colors"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 transition-colors cursor-pointer"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -229,7 +229,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
           </div>
 
           {error && (
-            <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 font-medium flex items-start gap-2">
+            <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 font-medium flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
@@ -238,15 +238,21 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full h-11 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-xs transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+            className="w-full h-10 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white font-semibold text-xs transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
           >
             {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>{submitting ? 'Memverifikasi...' : 'Masuk ke Sistem'}</span>
+            <span>{submitting ? 'Memverifikasi...' : 'Masuk'}</span>
           </button>
         </form>
 
-        <div className="pt-3 border-t border-slate-100 text-center text-[11px] text-slate-400">
-          Sesi otomatis keluar jika tidak aktif selama 15 menit.
+        <div className="pt-3 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-400">
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${isSupabaseConfigured ? 'bg-emerald-500' : 'bg-amber-500'}`}
+            />
+            <span>{isSupabaseConfigured ? 'Supabase Auth' : 'Mode lokal'}</span>
+          </span>
+          <span>Auto-logout 15 menit</span>
         </div>
       </div>
     </div>
