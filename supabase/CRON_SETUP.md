@@ -3,18 +3,21 @@
 Endpoint `GET /api/cron-sync` menarik pesanan aktif **kemarin s.d. hari ini (WIB)** dari Pusat Integrasi (Shopee & TikTok Shop), memfilter status aktif ala BigSeller (`SKIPPED`: `SHIPPED`/`COMPLETED`/`DELIVERED`/dll.), lalu menyimpannya ke Supabase tanpa menimpa pesanan yang sudah `verified` atau `cancelled`.
 
 ## 1. Tambahkan Environment Variable Server di Vercel
-Di **Vercel → Project `gudangkita-verifikasi` → Settings → Environment Variables** *(tanpa prefix `VITE_` — hanya di server!)*:
-- `SUPABASE_SERVICE_ROLE_KEY`: Secret / `service_role` key dari Supabase (`rdozmxdcofkssvnabwta` → Project Settings → API)
-- `CRON_SECRET`: string acak rahasia buatan sendiri (mis. minimal 32 karakter)
+Di **Vercel → Project `gudangkita-verifikasi-pnqu` → Settings → Environment Variables** *(tanpa prefix `VITE_` — tipe **Secret**, hanya di server!)*:
+- `SUPABASE_SERVICE_ROLE_KEY`: Secret key (`sb_secret_...`) dari Supabase dedicated GudangKita (`ocbcyhybuiirhjkwniqg` → Project Settings → API Keys)
+- `CRON_SECRET`: string acak rahasia buatan sendiri (mis. minimal 48 karakter hex)
+- `PUSAT_INTEGRASI_API_KEY`: API key read-only `/data/v1` dari Pusat Integrasi (`connections:read, seller:read`)
 
-*(Pastikan `PUSAT_INTEGRASI_API_KEY` dan `VITE_SUPABASE_URL` sudah ada di Vercel.)*
+*(Pastikan juga `VITE_SUPABASE_URL` = `https://ocbcyhybuiirhjkwniqg.supabase.co` dan `VITE_SUPABASE_ANON_KEY` = `sb_publishable_...` bertipe **Config** di Vercel.)*
 
 ## 2. Jadwalkan Auto-Sync
 
-### Opsi A — Di VPS Sendiri (Gratis, bisa tiap 10 menit)
-Tambahkan di `crontab -e`:
+### Opsi A — Dokploy Scheduled Tasks / VPS Crontab (Gratis, tiap 10 menit)
+Di **Dokploy → Schedules** (atau `crontab -e` pada VPS):
+- **Cron Expression:** `*/10 * * * *`
+- **Command:**
 ```bash
-*/10 * * * * curl -fsS -H "Authorization: Bearer <CRON_SECRET>" https://gudangkita-verifikasi-pnqu.vercel.app/api/cron-sync > /dev/null
+curl -fsS --max-time 90 -H "Authorization: Bearer <CRON_SECRET>" https://gudangkita-verifikasi-pnqu.vercel.app/api/cron-sync
 ```
 
 ### Opsi B — Vercel Cron (di `vercel.json`)
@@ -25,8 +28,9 @@ Tambahkan di `crontab -e`:
 ```
 
 ## 3. Uji Manual (Opsional)
+Di Linux/macOS (di Windows PowerShell gunakan `curl.exe`):
 ```bash
-curl -s -H "Authorization: Bearer <CRON_SECRET>" https://gudangkita-verifikasi-pnqu.vercel.app/api/cron-sync
+curl -i -sS --max-time 90 -H "Authorization: Bearer <CRON_SECRET>" https://gudangkita-verifikasi-pnqu.vercel.app/api/cron-sync
 ```
 Respons sukses:
 ```json
