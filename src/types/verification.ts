@@ -41,7 +41,7 @@ export interface StockMutation {
   productId: string;
   sku: string;
   productName: string;
-  type: 'masuk' | 'keluar';
+  type: 'masuk' | 'keluar' | 'penyesuaian';
   quantity: number;
   referenceTracking?: string;
   referenceOrderId?: string;

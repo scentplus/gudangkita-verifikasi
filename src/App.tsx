@@ -22,6 +22,8 @@ import {
   Layers,
   Trash2,
   Printer,
+  Pencil,
+  Check,
   X,
 } from 'lucide-react';
 import type { AppState, BundleComponent, OrderVerification, VerificationStatus } from './types/verification';
@@ -36,6 +38,7 @@ import {
   syncUpsertBundleComponent,
   syncUpsertOrdersToCloud,
   syncUpsertProductsBulk,
+  syncUpdateProductStock,
 } from './services/verificationStore';
 import { buildProductCsvTemplate, parseProductCsv } from './utils/productCsv';
 import {
@@ -138,6 +141,9 @@ export default function App() {
   const [stockPage, setStockPage] = useState(1);
   const [stockPageSize, setStockPageSize] = useState(25);
   const [showAddSkuForm, setShowAddSkuForm] = useState(false);
+  const [editingStockId, setEditingStockId] = useState<string | null>(null);
+  const [editingStockVal, setEditingStockVal] = useState('');
+  const [savingStock, setSavingStock] = useState(false);
 
   const [bundlePage, setBundlePage] = useState(1);
   const [bundlePageSize, setBundlePageSize] = useState(25);
@@ -634,6 +640,11 @@ export default function App() {
     return { totalPackages, totalUnits };
   }, [filteredAudit]);
 
+  const printableManifest = useMemo(
+    () => filteredAudit.filter((o) => o.status === 'verified'),
+    [filteredAudit],
+  );
+
   const filteredProducts = useMemo(() => {
     const q = stockSearch.trim().toLowerCase();
     return state.products.filter((p) => {
@@ -951,12 +962,27 @@ export default function App() {
     const sku = newSku.trim().toUpperCase();
     const name = newName.trim();
     const barcode = sku;
-    const cloudId = await syncInsertProduct({ sku, name, variant: 'Produk Jadi', barcode, stock: qty });
+    setCsvNotice(null);
+
+    if (state.products.some((p) => p.sku.toUpperCase() === sku)) {
+      setCsvNotice({
+        kind: 'err',
+        text: `SKU "${sku}" sudah ada. Klik ikon pensil di baris SKU untuk ubah stok fisiknya.`,
+      });
+      return;
+    }
+
+    const res = await syncInsertProduct({ sku, name, variant: 'Produk Jadi', barcode, stock: qty });
+    if (!res.ok) {
+      setCsvNotice({ kind: 'err', text: `Gagal menambah SKU "${sku}": ${res.error}` });
+      return;
+    }
+
     setState((prev) => ({
       ...prev,
       products: [
         {
-          id: cloudId || `prod-${Date.now()}`,
+          id: res.id || `prod-${Date.now()}`,
           sku,
           name,
           variant: 'Produk Jadi',
@@ -970,6 +996,79 @@ export default function App() {
     setNewSku('');
     setNewName('');
     setNewStock('50');
+    setShowAddSkuForm(false);
+    setCsvNotice({ kind: 'ok', text: `SKU "${sku}" ditambahkan dengan stok fisik ${qty}.` });
+  };
+
+  const handleSaveProductStock = async (prod: AppState['products'][number]) => {
+    const parsed = parseInt(editingStockVal, 10);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setCsvNotice({ kind: 'err', text: 'Jumlah stok fisik harus angka minimal 0.' });
+      return;
+    }
+    const nextStock = Math.floor(parsed);
+    if (nextStock === prod.stock) {
+      setEditingStockId(null);
+      return;
+    }
+    const pic = adminName.trim() || session?.username || 'Admin Gudang';
+    setSavingStock(true);
+    setCsvNotice(null);
+
+    const res = await syncUpdateProductStock({
+      productId: prod.id,
+      sku: prod.sku,
+      productName: prod.name,
+      prevStock: prod.stock,
+      newStock: nextStock,
+      adminName: pic,
+    });
+    setSavingStock(false);
+    if (!res.ok) {
+      setCsvNotice({ kind: 'err', text: `Gagal simpan stok "${prod.sku}": ${res.error}` });
+      return;
+    }
+
+    if (isSupabaseConfigured) {
+      const refreshed = await fetchCloudState();
+      if (refreshed) {
+        setState(refreshed);
+        setEditingStockId(null);
+        setCsvNotice({
+          kind: 'ok',
+          text: `Stok fisik "${prod.sku}" diperbarui (${prod.stock} → ${nextStock}).`,
+        });
+        return;
+      }
+    }
+
+    const diff = nextStock - prod.stock;
+    setState((prev) => ({
+      ...prev,
+      products: prev.products.map((p) => (p.id === prod.id ? { ...p, stock: nextStock } : p)),
+      mutations: [
+        {
+          id: `mut-${Date.now()}-${prod.sku}`,
+          productId: prod.id,
+          sku: prod.sku,
+          productName: prod.name,
+          type: diff > 0 ? 'masuk' : 'penyesuaian',
+          quantity: Math.abs(diff),
+          adminName: pic,
+          note:
+            diff > 0
+              ? `Stok masuk (${prod.stock} -> ${nextStock})`
+              : `Penyesuaian opname (${prod.stock} -> ${nextStock})`,
+          createdAt: nowWibLabel(),
+        },
+        ...prev.mutations,
+      ],
+    }));
+    setEditingStockId(null);
+    setCsvNotice({
+      kind: 'ok',
+      text: `Stok fisik "${prod.sku}" diperbarui (${prod.stock} → ${nextStock}).`,
+    });
   };
 
   const handleExportCsv = () => {
@@ -1019,7 +1118,7 @@ export default function App() {
     },
     {
       id: 'stock',
-      label: 'Stok Alokasi',
+      label: 'Stok & Bundling',
       icon: <Boxes className="w-4 h-4 shrink-0" />,
     },
     {
@@ -1040,8 +1139,8 @@ export default function App() {
       subtitle: 'Antrean pesanan aktif Shopee & TikTok yang disinkronkan dari Pusat Integrasi',
     },
     stock: {
-      title: 'Stok Alokasi Pesanan',
-      subtitle: 'Pantau stok tersedia, alokasi pesanan aktif, resep bundling, dan log mutasi keluar',
+      title: 'Stok SKU & Bundling',
+      subtitle: 'Kelola stok fisik gudang, pantau alokasi pesanan aktif, resep bundling, dan mutasi stok',
     },
     audit: {
       title: 'Riwayat & Manifest Kurir',
@@ -1832,7 +1931,7 @@ export default function App() {
                     {([
                       { id: 'sku', label: 'Daftar SKU', count: state.products.length },
                       { id: 'bundle', label: 'Mapping Bundling', count: (state.bundles ?? []).length },
-                      { id: 'mutations', label: 'Log Mutasi Keluar', count: state.mutations.length },
+                      { id: 'mutations', label: 'Mutasi Stok', count: state.mutations.length },
                     ] as const).map((t) => {
                       const active = stockSubTab === t.id;
                       return (
@@ -1945,10 +2044,7 @@ export default function App() {
 
                     {showAddSkuForm && (
                       <form
-                        onSubmit={async (e) => {
-                          await handleAddProduct(e);
-                          setShowAddSkuForm(false);
-                        }}
+                        onSubmit={handleAddProduct}
                         className="px-4 sm:px-5 py-3.5 bg-zinc-50 border-b border-zinc-200 grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs items-center"
                       >
                         <input
@@ -2010,9 +2106,9 @@ export default function App() {
                         <thead className="sticky top-0 z-10 bg-zinc-50 border-b border-zinc-200">
                           <tr className="text-zinc-500 whitespace-nowrap">
                             <th className="py-2.5 pl-5 pr-3 font-medium">Produk &amp; SKU</th>
-                            <th className="py-2.5 px-3 text-right font-medium w-32">Tersedia</th>
-                            <th className="py-2.5 px-3 text-right font-medium w-32">Dialokasikan</th>
-                            <th className="py-2.5 pl-3 pr-5 text-right font-medium w-28">Fisik</th>
+                            <th className="py-2.5 px-3 text-right font-medium w-28">Tersedia</th>
+                            <th className="py-2.5 px-3 text-right font-medium w-28">Dialokasikan</th>
+                            <th className="py-2.5 pl-3 pr-5 text-right font-medium w-44">Fisik</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-zinc-100">
@@ -2020,6 +2116,7 @@ export default function App() {
                             const locked = allocatedStock.byId.get(p.id) ?? 0;
                             const available = p.stock - locked;
                             const shortage = available < 0;
+                            const isEditing = editingStockId === p.id;
                             return (
                               <tr key={p.id} className="hover:bg-zinc-50/80 transition-colors">
                                 <td className="py-3 pl-5 pr-3">
@@ -2054,9 +2151,62 @@ export default function App() {
                                   </span>
                                 </td>
                                 <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
-                                  <span className="inline-block px-2.5 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 font-mono font-semibold text-zinc-900 tabular">
-                                    {p.stock}
-                                  </span>
+                                  {isEditing ? (
+                                    <div className="inline-flex items-center justify-end gap-1">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        value={editingStockVal}
+                                        onChange={(e) => setEditingStockVal(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            void handleSaveProductStock(p);
+                                          } else if (e.key === 'Escape') {
+                                            setEditingStockId(null);
+                                          }
+                                        }}
+                                        aria-label={`Stok fisik ${p.sku}`}
+                                        autoFocus
+                                        className="w-20 h-7 px-2 rounded-md border border-teal-600 bg-white font-mono text-xs font-semibold text-right text-zinc-900 tabular focus:outline-none"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={savingStock}
+                                        onClick={() => void handleSaveProductStock(p)}
+                                        title="Simpan stok fisik"
+                                        className="h-7 w-7 inline-flex items-center justify-center rounded-md bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white cursor-pointer"
+                                      >
+                                        <Check className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={savingStock}
+                                        onClick={() => setEditingStockId(null)}
+                                        title="Batal"
+                                        className="h-7 w-7 inline-flex items-center justify-center rounded-md border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-600 cursor-pointer"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="inline-flex items-center justify-end gap-1.5">
+                                      <span className="inline-block px-2.5 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 font-mono font-semibold text-zinc-900 tabular">
+                                        {p.stock}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingStockId(p.id);
+                                          setEditingStockVal(String(p.stock));
+                                        }}
+                                        title={`Ubah stok fisik ${p.sku}`}
+                                        className="h-7 w-7 inline-flex items-center justify-center rounded-md border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 transition-colors cursor-pointer"
+                                      >
+                                        <Pencil className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -2270,8 +2420,17 @@ export default function App() {
                                 <div className="text-[11px] text-zinc-500 font-mono mt-0.5">{m.sku}</div>
                               </td>
                               <td className="py-3 px-3 text-right whitespace-nowrap">
-                                <span className="inline-block px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200/80 font-mono font-semibold tabular">
-                                  -{m.quantity}
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-md border font-mono font-semibold tabular ${
+                                    m.type === 'masuk'
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                                      : m.type === 'penyesuaian'
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                                        : 'bg-rose-50 text-rose-700 border-rose-200/80'
+                                  }`}
+                                >
+                                  {m.type === 'masuk' ? '+' : '-'}
+                                  {m.quantity}
                                 </span>
                               </td>
                               <td className="py-3 px-3 font-mono text-zinc-700 whitespace-nowrap">
@@ -2286,7 +2445,7 @@ export default function App() {
                           {paginatedMutations.length === 0 && (
                             <tr>
                               <td colSpan={5} className="py-12 text-center text-zinc-400">
-                                Belum ada log mutasi keluar.
+                                Belum ada log mutasi stok.
                               </td>
                             </tr>
                           )}
@@ -2511,7 +2670,7 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-200">
-                  {filteredAudit.map((o, idx) => (
+                  {printableManifest.map((o, idx) => (
                     <tr key={`print-${o.id}`}>
                       <td className="py-2 px-2 font-mono tabular">{idx + 1}</td>
                       <td className="py-2 px-2">
@@ -2540,7 +2699,7 @@ export default function App() {
               </table>
 
               {/* Printable Signature Block */}
-              <div className="hidden print-only pt-10 grid grid-cols-2 gap-12 text-xs text-zinc-700">
+              <div className="hidden print-grid pt-10 grid-cols-2 gap-12 text-xs text-zinc-700">
                 <div className="text-center">
                   <div className="mb-16 font-semibold">Diserahkan oleh (Admin Gudang)</div>
                   <div className="border-t border-zinc-400 pt-1">( {adminName || '_______________'} )</div>

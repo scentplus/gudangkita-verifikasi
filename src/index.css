@@ -31,6 +31,9 @@
   .print-only {
     display: block !important;
   }
+  .print-grid {
+    display: grid !important;
+  }
   .print-table {
     display: table !important;
   }

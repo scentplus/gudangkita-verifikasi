@@ -108,7 +108,7 @@ export async function fetchCloudState(): Promise<AppState | null> {
     productId: String(m.product_id),
     sku: String(m.sku),
     productName: String(m.product_name),
-    type: m.type === 'masuk' ? 'masuk' : 'keluar',
+    type: m.type === 'masuk' || m.type === 'penyesuaian' ? m.type : 'keluar',
     quantity: Number(m.quantity ?? 0),
     referenceTracking: m.reference_tracking ? String(m.reference_tracking) : undefined,
     referenceOrderId: m.reference_order_id ? String(m.reference_order_id) : undefined,
@@ -162,8 +162,8 @@ export async function syncInsertProduct(product: {
   variant: string;
   barcode: string;
   stock: number;
-}): Promise<string | null> {
-  if (!isSupabaseConfigured || !supabase) return null;
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) return { ok: true };
   const { data, error } = await supabase
     .from('finished_products')
     .insert({
@@ -178,9 +178,62 @@ export async function syncInsertProduct(product: {
     .single();
   if (error) {
     console.error('[Supabase insert product error]', error);
-    return null;
+    return { ok: false, error: error.message };
   }
-  return data?.id ? String(data.id) : null;
+  return { ok: true, id: data?.id ? String(data.id) : undefined };
+}
+
+export async function syncUpdateProductStock(input: {
+  productId: string;
+  sku: string;
+  productName: string;
+  prevStock: number;
+  newStock: number;
+  adminName: string;
+  note?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) return { ok: true };
+  const targetStock = Math.max(0, Math.floor(input.newStock));
+  const diff = targetStock - input.prevStock;
+
+  const { error: updErr } = await supabase
+    .from('finished_products')
+    .update({
+      stock: targetStock,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', input.productId);
+
+  if (updErr) {
+    console.error('[Supabase update product stock error]', updErr);
+    return { ok: false, error: updErr.message };
+  }
+
+  if (diff !== 0) {
+    const mutType: 'masuk' | 'penyesuaian' = diff > 0 ? 'masuk' : 'penyesuaian';
+    const defaultNote =
+      diff > 0
+        ? `Stok masuk (${input.prevStock} -> ${targetStock})`
+        : `Penyesuaian opname (${input.prevStock} -> ${targetStock})`;
+    const { error: mutErr } = await supabase.from('finished_stock_mutations').insert({
+      product_id: input.productId,
+      sku: input.sku,
+      product_name: input.productName,
+      type: mutType,
+      quantity: Math.abs(diff),
+      admin_name: input.adminName,
+      note: input.note?.trim() || defaultNote,
+    });
+    if (mutErr) {
+      console.error('[Supabase insert stock mutation error]', mutErr);
+      return {
+        ok: false,
+        error: `Stok tersimpan, tetapi gagal catat log mutasi: ${mutErr.message}`,
+      };
+    }
+  }
+
+  return { ok: true };
 }
 
 export async function syncUpsertProductsBulk(
