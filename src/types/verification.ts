@@ -31,6 +31,8 @@ export interface OrderVerification {
   status: VerificationStatus;
   verifiedBy?: string;
   verifiedAt?: string;
+  verifiedAtIso?: string;
+  updatedAtIso?: string;
   supervisorOverride?: boolean;
   overrideReason?: string;
   items: VerificationItem[];
@@ -62,4 +64,5 @@ export interface AppState {
   orders: OrderVerification[];
   mutations: StockMutation[];
   bundles?: BundleComponent[];
+  lastSyncedAt?: string;
 }

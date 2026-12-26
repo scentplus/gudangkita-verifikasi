@@ -112,6 +112,58 @@ function wibYmd(daysAgo = 0): string {
   }).format(d);
 }
 
+const ID_MONTH_MAP: Record<string, string> = {
+  jan: '01',
+  feb: '02',
+  mar: '03',
+  apr: '04',
+  mei: '05',
+  may: '05',
+  jun: '06',
+  jul: '07',
+  agu: '08',
+  aug: '08',
+  sep: '09',
+  okt: '10',
+  oct: '10',
+  nov: '11',
+  des: '12',
+  dec: '12',
+};
+
+function orderAuditWibKey(order: OrderVerification): string | null {
+  if (order.verifiedAtIso) {
+    const dt = new Date(order.verifiedAtIso);
+    if (!Number.isNaN(dt.getTime())) {
+      const parts = Object.fromEntries(
+        new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Jakarta',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        })
+          .formatToParts(dt)
+          .map((p) => [p.type, p.value]),
+      );
+      const hh = parts.hour === '24' ? '00' : parts.hour;
+      return `${parts.year}-${parts.month}-${parts.day} ${hh}:${parts.minute}`;
+    }
+  }
+  if (order.verifiedAt) {
+    const m = order.verifiedAt
+      .toLowerCase()
+      .match(/(\d{1,2})\s+([a-z]{3})\s+(\d{4})[,\s]+(\d{2})[.:](\d{2})/);
+    if (m) {
+      const mo = ID_MONTH_MAP[m[2]];
+      if (mo) return `${m[3]}-${mo}-${m[1].padStart(2, '0')} ${m[4]}:${m[5]}`;
+    }
+  }
+  return null;
+}
+
 export default function App() {
   const [session, setSession] = useState<AuthSession | null>(() => loadAuthSession());
   const [state, setState] = useState<AppState>(() => loadState());
@@ -155,13 +207,34 @@ export default function App() {
   const [auditPlatformFilter, setAuditPlatformFilter] = useState<string>('all');
   const [auditExpedisiFilter, setAuditExpedisiFilter] = useState<string>('all');
   const [auditSearch, setAuditSearch] = useState('');
+  const [auditFromDate, setAuditFromDate] = useState<string>(() => wibYmd(0));
+  const [auditFromTime, setAuditFromTime] = useState<string>('');
+  const [auditToDate, setAuditToDate] = useState<string>(() => wibYmd(0));
+  const [auditToTime, setAuditToTime] = useState<string>('');
   const [auditPage, setAuditPage] = useState(1);
   const [auditPageSize, setAuditPageSize] = useState(25);
 
   const [syncFromDate, setSyncFromDate] = useState<string>(() => wibYmd(2));
   const [syncToDate, setSyncToDate] = useState<string>(() => wibYmd(0));
   const [syncingOrders, setSyncingOrders] = useState(false);
+  const [refreshingCloud, setRefreshingCloud] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const handleRefreshCloud = async () => {
+    if (!isSupabaseConfigured) return;
+    setRefreshingCloud(true);
+    const refreshed = await fetchCloudState();
+    setRefreshingCloud(false);
+    if (refreshed) {
+      setState(refreshed);
+      setSyncNotice({
+        kind: 'ok',
+        text: `Data disegarkan dari database (${refreshed.orders.length} pesanan, update terakhir ${refreshed.lastSyncedAt || nowWibLabel()}).`,
+      });
+    } else {
+      setSyncNotice({ kind: 'err', text: 'Gagal menyegarkan data dari Supabase.' });
+    }
+  };
 
   const handleSyncOrders = async () => {
     setSyncingOrders(true);
@@ -616,10 +689,18 @@ export default function App() {
 
   const filteredAudit = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
+    const startKey = auditFromDate ? `${auditFromDate} ${auditFromTime || '00:00'}` : '';
+    const endKey = auditToDate ? `${auditToDate} ${auditToTime || '23:59'}` : '';
     return state.orders.filter((o) => {
       if (o.status !== 'verified' && o.status !== 'cancelled') return false;
       if (auditPlatformFilter !== 'all' && o.platform !== auditPlatformFilter) return false;
       if (auditExpedisiFilter !== 'all' && (o.expedisi || '-') !== auditExpedisiFilter) return false;
+      if (startKey || endKey) {
+        const key = orderAuditWibKey(o);
+        if (!key) return false;
+        if (startKey && key < startKey) return false;
+        if (endKey && key > endKey) return false;
+      }
       if (!q) return true;
       return (
         o.trackingNumber.toLowerCase().includes(q) ||
@@ -628,7 +709,31 @@ export default function App() {
         (o.verifiedBy || '').toLowerCase().includes(q)
       );
     });
-  }, [state.orders, auditPlatformFilter, auditExpedisiFilter, auditSearch]);
+  }, [
+    state.orders,
+    auditPlatformFilter,
+    auditExpedisiFilter,
+    auditSearch,
+    auditFromDate,
+    auditFromTime,
+    auditToDate,
+    auditToTime,
+  ]);
+
+  const auditWindowLabel = useMemo(() => {
+    const today = wibYmd(0);
+    const yesterday = wibYmd(1);
+    if (!auditFromDate && !auditToDate) return 'Semua tanggal';
+    if (auditFromDate === today && auditToDate === today && !auditFromTime && !auditToTime) {
+      return `Hari ini (${today})`;
+    }
+    if (auditFromDate === yesterday && auditToDate === today && auditFromTime === '14:01' && auditToTime === '14:00') {
+      return `Shift cut-off (${yesterday} 14:01 – ${today} 14:00)`;
+    }
+    const left = auditFromDate ? `${auditFromDate}${auditFromTime ? ` ${auditFromTime}` : ''}` : 'Awal';
+    const right = auditToDate ? `${auditToDate}${auditToTime ? ` ${auditToTime}` : ''}` : 'Sekarang';
+    return `${left} s.d. ${right} WIB`;
+  }, [auditFromDate, auditFromTime, auditToDate, auditToTime]);
 
   const manifestStats = useMemo(() => {
     const verifiedRows = filteredAudit.filter((o) => o.status === 'verified');
@@ -693,7 +798,7 @@ export default function App() {
 
   useEffect(() => {
     setAuditPage(1);
-  }, [auditPlatformFilter, auditExpedisiFilter, auditSearch]);
+  }, [auditPlatformFilter, auditExpedisiFilter, auditSearch, auditFromDate, auditFromTime, auditToDate, auditToTime]);
 
   const paginatedOrders = useMemo(() => {
     const start = (orderPage - 1) * orderPageSize;
@@ -875,6 +980,7 @@ export default function App() {
               status: 'verified' as const,
               verifiedBy: pic,
               verifiedAt: timestamp,
+              verifiedAtIso: new Date().toISOString(),
               supervisorOverride: isOverride,
               overrideReason: isOverride ? reason : undefined,
               items: o.items.map((it) => ({ ...it, scannedQty: it.requiredQty })),
@@ -1158,7 +1264,11 @@ export default function App() {
   const hasOrderFilters =
     orderPlatformFilter !== 'all' || orderExpedisiFilter !== 'all' || orderSearch.trim().length > 0;
   const hasAuditFilters =
-    auditPlatformFilter !== 'all' || auditExpedisiFilter !== 'all' || auditSearch.trim().length > 0;
+    auditPlatformFilter !== 'all' ||
+    auditExpedisiFilter !== 'all' ||
+    auditSearch.trim().length > 0 ||
+    auditFromDate.length > 0 ||
+    auditToDate.length > 0;
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900 flex flex-col lg:flex-row">
@@ -1216,14 +1326,21 @@ export default function App() {
         </div>
 
         <div className="p-4 border-t border-zinc-100 space-y-2.5">
-          <div className="px-2.5 py-2 rounded-lg bg-zinc-50 border border-zinc-200/80 flex items-center justify-between text-[11px]">
-            <span className="inline-flex items-center gap-1.5 text-zinc-600 font-medium">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${isSupabaseConfigured ? 'bg-emerald-500' : 'bg-amber-500'}`}
-              />
-              <span>{isSupabaseConfigured ? 'Supabase aktif' : 'Mode lokal'}</span>
-            </span>
-            <span className="font-mono text-[10px] text-zinc-400">10m sync</span>
+          <div className="px-2.5 py-2 rounded-lg bg-zinc-50 border border-zinc-200/80 space-y-0.5 text-[11px]">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-zinc-600 font-medium">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${isSupabaseConfigured ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                />
+                <span>{isSupabaseConfigured ? 'Supabase aktif' : 'Mode lokal'}</span>
+              </span>
+              <span className="font-mono text-[10px] text-zinc-400">10m sync</span>
+            </div>
+            {state.lastSyncedAt && (
+              <div className="text-[10px] text-zinc-400 font-mono truncate">
+                Sync: {state.lastSyncedAt}
+              </div>
+            )}
           </div>
 
           <div className="px-2.5 py-2 rounded-lg border border-zinc-200/80 bg-white flex items-center gap-2.5">
@@ -1690,6 +1807,11 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {state.lastSyncedAt && (
+                    <span className="hidden xl:inline-block px-2 py-1 rounded-md bg-zinc-50 border border-zinc-200 font-mono text-[11px] text-zinc-500 whitespace-nowrap">
+                      Sync: {state.lastSyncedAt}
+                    </span>
+                  )}
                   <div className="inline-flex items-center gap-1.5">
                     <input
                       type="date"
@@ -1707,6 +1829,18 @@ export default function App() {
                       className="h-8 px-2 rounded-lg border border-zinc-200 bg-white text-zinc-700 font-mono text-[11px] focus:outline-none focus:border-teal-600"
                     />
                   </div>
+                  {isSupabaseConfigured && (
+                    <button
+                      type="button"
+                      disabled={refreshingCloud || syncingOrders}
+                      onClick={handleRefreshCloud}
+                      title="Muat ulang data terbaru hasil auto-sync dari Supabase"
+                      className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-60 text-xs font-medium text-zinc-700 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshingCloud ? 'animate-spin' : ''}`} />
+                      <span>Segarkan</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={syncingOrders}
@@ -2476,7 +2610,7 @@ export default function App() {
                   Manifest Serah Terima Kurir — GudangKita
                 </div>
                 <div className="text-xs text-zinc-600 mt-1">
-                  Dicetak: {nowWibLabel()} · Platform:{' '}
+                  Dicetak: {nowWibLabel()} · Periode: {auditWindowLabel} · Platform:{' '}
                   {auditPlatformFilter === 'all'
                     ? 'Semua'
                     : PLATFORM_LABEL[auditPlatformFilter] || auditPlatformFilter}{' '}
@@ -2527,58 +2661,186 @@ export default function App() {
               </div>
 
               {/* Filter Bar */}
-              <div className="px-4 sm:px-5 py-3 bg-zinc-50/60 border-b border-zinc-200 flex flex-wrap items-center gap-2 no-print">
-                <div className="relative flex-1 min-w-[220px]">
-                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={auditSearch}
-                    onChange={(e) => setAuditSearch(e.target.value)}
-                    placeholder="Cari resi, pembeli, atau admin"
-                    className="w-full h-8 pl-8 pr-3 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-teal-600"
-                  />
-                </div>
-                <select
-                  value={auditPlatformFilter}
-                  onChange={(e) => setAuditPlatformFilter(e.target.value)}
-                  aria-label="Filter platform manifest"
-                  className="h-8 px-2.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 focus:outline-none focus:border-teal-600"
-                >
-                  <option value="all">Semua platform</option>
-                  <option value="shopee">Shopee</option>
-                  <option value="tiktok_shop">TikTok Shop</option>
-                  <option value="tokopedia">Tokopedia</option>
-                  <option value="lazada">Lazada</option>
-                  <option value="whatsapp">WhatsApp</option>
-                </select>
-                <select
-                  value={auditExpedisiFilter}
-                  onChange={(e) => setAuditExpedisiFilter(e.target.value)}
-                  aria-label="Filter ekspedisi manifest"
-                  className="h-8 px-2.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 focus:outline-none focus:border-teal-600"
-                >
-                  <option value="all">Semua ekspedisi</option>
-                  <option value="-">Kurir marketplace</option>
-                  {expedisiOptions.map((exp) => (
-                    <option key={exp} value={exp}>
-                      {exp}
-                    </option>
-                  ))}
-                </select>
-                {hasAuditFilters && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuditSearch('');
-                      setAuditPlatformFilter('all');
-                      setAuditExpedisiFilter('all');
-                    }}
-                    className="h-8 inline-flex items-center gap-1 px-2.5 rounded-lg text-xs font-medium text-zinc-600 hover:bg-zinc-200/70 transition-colors cursor-pointer"
+              <div className="px-4 sm:px-5 py-3 bg-zinc-50/60 border-b border-zinc-200 space-y-2.5 no-print">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={auditSearch}
+                      onChange={(e) => setAuditSearch(e.target.value)}
+                      placeholder="Cari resi, pembeli, atau admin"
+                      className="w-full h-8 pl-8 pr-3 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-teal-600"
+                    />
+                  </div>
+                  <select
+                    value={auditPlatformFilter}
+                    onChange={(e) => setAuditPlatformFilter(e.target.value)}
+                    aria-label="Filter platform manifest"
+                    className="h-8 px-2.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 focus:outline-none focus:border-teal-600"
                   >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Reset</span>
-                  </button>
-                )}
+                    <option value="all">Semua platform</option>
+                    <option value="shopee">Shopee</option>
+                    <option value="tiktok_shop">TikTok Shop</option>
+                    <option value="tokopedia">Tokopedia</option>
+                    <option value="lazada">Lazada</option>
+                    <option value="whatsapp">WhatsApp</option>
+                  </select>
+                  <select
+                    value={auditExpedisiFilter}
+                    onChange={(e) => setAuditExpedisiFilter(e.target.value)}
+                    aria-label="Filter ekspedisi manifest"
+                    className="h-8 px-2.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 focus:outline-none focus:border-teal-600"
+                  >
+                    <option value="all">Semua ekspedisi</option>
+                    <option value="-">Kurir marketplace</option>
+                    {expedisiOptions.map((exp) => (
+                      <option key={exp} value={exp}>
+                        {exp}
+                      </option>
+                    ))}
+                  </select>
+                  {hasAuditFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuditSearch('');
+                        setAuditPlatformFilter('all');
+                        setAuditExpedisiFilter('all');
+                        setAuditFromDate('');
+                        setAuditFromTime('');
+                        setAuditToDate('');
+                        setAuditToTime('');
+                      }}
+                      className="h-8 inline-flex items-center gap-1 px-2.5 rounded-lg text-xs font-medium text-zinc-600 hover:bg-zinc-200/70 transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Reset Semua</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Preset & Cut-Off Tanggal / Jam Pick Up Kurir */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {([
+                      {
+                        label: 'Hari ini',
+                        active:
+                          auditFromDate === wibYmd(0) &&
+                          auditToDate === wibYmd(0) &&
+                          !auditFromTime &&
+                          !auditToTime,
+                        apply: () => {
+                          const t = wibYmd(0);
+                          setAuditFromDate(t);
+                          setAuditFromTime('');
+                          setAuditToDate(t);
+                          setAuditToTime('');
+                        },
+                      },
+                      {
+                        label: 'Sblm 14:00',
+                        active:
+                          auditFromDate === wibYmd(0) &&
+                          auditToDate === wibYmd(0) &&
+                          auditFromTime === '00:00' &&
+                          auditToTime === '14:00',
+                        apply: () => {
+                          const t = wibYmd(0);
+                          setAuditFromDate(t);
+                          setAuditFromTime('00:00');
+                          setAuditToDate(t);
+                          setAuditToTime('14:00');
+                        },
+                      },
+                      {
+                        label: 'Stlh 14:00 (Besok)',
+                        active:
+                          auditFromDate === wibYmd(0) &&
+                          auditToDate === wibYmd(0) &&
+                          auditFromTime === '14:01' &&
+                          auditToTime === '23:59',
+                        apply: () => {
+                          const t = wibYmd(0);
+                          setAuditFromDate(t);
+                          setAuditFromTime('14:01');
+                          setAuditToDate(t);
+                          setAuditToTime('23:59');
+                        },
+                      },
+                      {
+                        label: 'Shift 14:01–14:00',
+                        active:
+                          auditFromDate === wibYmd(1) &&
+                          auditToDate === wibYmd(0) &&
+                          auditFromTime === '14:01' &&
+                          auditToTime === '14:00',
+                        apply: () => {
+                          setAuditFromDate(wibYmd(1));
+                          setAuditFromTime('14:01');
+                          setAuditToDate(wibYmd(0));
+                          setAuditToTime('14:00');
+                        },
+                      },
+                      {
+                        label: 'Semua tanggal',
+                        active: !auditFromDate && !auditToDate,
+                        apply: () => {
+                          setAuditFromDate('');
+                          setAuditFromTime('');
+                          setAuditToDate('');
+                          setAuditToTime('');
+                        },
+                      },
+                    ]).map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={p.apply}
+                        className={`h-7 px-2.5 rounded-lg font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          p.active
+                            ? 'bg-zinc-900 text-white'
+                            : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                    <input
+                      type="date"
+                      value={auditFromDate}
+                      onChange={(e) => setAuditFromDate(e.target.value)}
+                      aria-label="Dari tanggal manifest"
+                      className="h-7 px-2 rounded-lg border border-zinc-200 bg-white text-zinc-700 focus:outline-none focus:border-teal-600"
+                    />
+                    <input
+                      type="time"
+                      value={auditFromTime}
+                      onChange={(e) => setAuditFromTime(e.target.value)}
+                      aria-label="Dari jam manifest"
+                      className="h-7 px-2 rounded-lg border border-zinc-200 bg-white text-zinc-700 focus:outline-none focus:border-teal-600"
+                    />
+                    <span className="text-zinc-400">–</span>
+                    <input
+                      type="date"
+                      value={auditToDate}
+                      onChange={(e) => setAuditToDate(e.target.value)}
+                      aria-label="Sampai tanggal manifest"
+                      className="h-7 px-2 rounded-lg border border-zinc-200 bg-white text-zinc-700 focus:outline-none focus:border-teal-600"
+                    />
+                    <input
+                      type="time"
+                      value={auditToTime}
+                      onChange={(e) => setAuditToTime(e.target.value)}
+                      aria-label="Sampai jam manifest"
+                      className="h-7 px-2 rounded-lg border border-zinc-200 bg-white text-zinc-700 focus:outline-none focus:border-teal-600"
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Screen Table (Paginated + Bounded Scroll) */}
@@ -2597,7 +2859,23 @@ export default function App() {
                     {paginatedAudit.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-12 text-center text-zinc-400">
-                          Belum ada riwayat verifikasi atau pembatalan pada filter ini.
+                          <div className="space-y-2">
+                            <div>Belum ada riwayat verifikasi atau pembatalan pada rentang waktu ini.</div>
+                            {(auditFromDate || auditToDate) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAuditFromDate('');
+                                  setAuditFromTime('');
+                                  setAuditToDate('');
+                                  setAuditToTime('');
+                                }}
+                                className="inline-flex items-center px-3 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 cursor-pointer"
+                              >
+                                Tampilkan semua tanggal
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ) : (

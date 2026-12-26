@@ -174,6 +174,12 @@ export default async function handler(req: ApiReq, res: ApiRes) {
     ]);
 
     if (shopeeRes.error && tiktokRes.error) {
+      console.error('[GudangKita Cron Sync] upstream error', {
+        from,
+        to,
+        shopeeError: shopeeRes.error,
+        tiktokError: tiktokRes.error,
+      });
       return res.status(502).json({
         ok: false,
         error: `${shopeeRes.error} | ${tiktokRes.error}`,
@@ -272,7 +278,7 @@ export default async function handler(req: ApiReq, res: ApiRes) {
     });
 
     if (toUpsert.length === 0) {
-      return res.status(200).json({
+      const payload = {
         ok: true,
         from,
         to,
@@ -282,7 +288,9 @@ export default async function handler(req: ApiReq, res: ApiRes) {
         skippedShipped,
         shopeeError: shopeeRes.error,
         tiktokError: tiktokRes.error,
-      });
+      };
+      console.info('[GudangKita Cron Sync]', payload);
+      return res.status(200).json(payload);
     }
 
     const nowIso = new Date().toISOString();
@@ -347,7 +355,7 @@ export default async function handler(req: ApiReq, res: ApiRes) {
       }
     }
 
-    return res.status(200).json({
+    const payload = {
       ok: true,
       from,
       to,
@@ -357,8 +365,11 @@ export default async function handler(req: ApiReq, res: ApiRes) {
       skippedShipped,
       shopeeError: shopeeRes.error,
       tiktokError: tiktokRes.error,
-    });
+    };
+    console.info('[GudangKita Cron Sync]', payload);
+    return res.status(200).json(payload);
   } catch (err) {
+    console.error('[GudangKita Cron Sync] exception', err);
     return res.status(502).json({
       ok: false,
       error: err instanceof Error ? err.message : 'Gagal menjalankan auto-sync.',

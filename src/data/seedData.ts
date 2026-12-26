@@ -142,6 +142,7 @@ export function createInitialState(): AppState {
         status: 'verified',
         verifiedBy: 'Admin Sinta',
         verifiedAt: '19 Des 2026, 14:12 WIB',
+        verifiedAtIso: '2026-12-19T07:12:00.000Z',
         items: [
           {
             id: 'item-004-a',

@@ -88,20 +88,30 @@ export async function fetchCloudState(): Promise<AppState | null> {
     itemsByOrder.set(vid, list);
   }
 
-  const orders: OrderVerification[] = (ordRes.data ?? []).map((o: Record<string, unknown>) => ({
-    id: String(o.id),
-    trackingNumber: o.tracking_number ? String(o.tracking_number) : '',
-    orderId: String(o.order_id),
-    platform: (o.platform as OrderVerification['platform']) || 'shopee',
-    expedisi: String(o.expedisi ?? '-'),
-    buyerName: String(o.buyer_name ?? '-'),
-    status: (o.status as OrderVerification['status']) || 'pending',
-    verifiedBy: o.verified_by ? String(o.verified_by) : undefined,
-    verifiedAt: formatIsoToWib(o.verified_at ? String(o.verified_at) : null),
-    supervisorOverride: Boolean(o.supervisor_override),
-    overrideReason: o.override_reason ? String(o.override_reason) : undefined,
-    items: itemsByOrder.get(String(o.id)) ?? [],
-  }));
+  let latestOrderSyncIso = '';
+  const orders: OrderVerification[] = (ordRes.data ?? []).map((o: Record<string, unknown>) => {
+    const updIso = o.updated_at ? String(o.updated_at) : undefined;
+    const verIso = o.verified_at ? String(o.verified_at) : updIso;
+    if (updIso && updIso > latestOrderSyncIso) {
+      latestOrderSyncIso = updIso;
+    }
+    return {
+      id: String(o.id),
+      trackingNumber: o.tracking_number ? String(o.tracking_number) : '',
+      orderId: String(o.order_id),
+      platform: (o.platform as OrderVerification['platform']) || 'shopee',
+      expedisi: String(o.expedisi ?? '-'),
+      buyerName: String(o.buyer_name ?? '-'),
+      status: (o.status as OrderVerification['status']) || 'pending',
+      verifiedBy: o.verified_by ? String(o.verified_by) : undefined,
+      verifiedAt: formatIsoToWib(o.verified_at ? String(o.verified_at) : null),
+      verifiedAtIso: verIso,
+      updatedAtIso: updIso,
+      supervisorOverride: Boolean(o.supervisor_override),
+      overrideReason: o.override_reason ? String(o.override_reason) : undefined,
+      items: itemsByOrder.get(String(o.id)) ?? [],
+    };
+  });
 
   const mutations: StockMutation[] = (mutRes.data ?? []).map((m: Record<string, unknown>) => ({
     id: String(m.id),
@@ -124,7 +134,8 @@ export async function fetchCloudState(): Promise<AppState | null> {
     qtyPerBundle: Math.max(1, Number(b.qty_per_bundle ?? 1)),
   }));
 
-  return { products, orders, mutations, bundles };
+  const lastSyncedAt = latestOrderSyncIso ? formatIsoToWib(latestOrderSyncIso) : undefined;
+  return { products, orders, mutations, bundles, lastSyncedAt };
 }
 
 export async function syncItemScanProgress(itemId: string, scannedQty: number): Promise<void> {
