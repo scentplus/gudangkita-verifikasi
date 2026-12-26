@@ -722,13 +722,9 @@ export default function App() {
 
   const auditWindowLabel = useMemo(() => {
     const today = wibYmd(0);
-    const yesterday = wibYmd(1);
     if (!auditFromDate && !auditToDate) return 'Semua tanggal';
     if (auditFromDate === today && auditToDate === today && !auditFromTime && !auditToTime) {
       return `Hari ini (${today})`;
-    }
-    if (auditFromDate === yesterday && auditToDate === today && auditFromTime === '14:01' && auditToTime === '14:00') {
-      return `Shift cut-off (${yesterday} 14:01 – ${today} 14:00)`;
     }
     const left = auditFromDate ? `${auditFromDate}${auditFromTime ? ` ${auditFromTime}` : ''}` : 'Awal';
     const right = auditToDate ? `${auditToDate}${auditToTime ? ` ${auditToTime}` : ''}` : 'Sekarang';
@@ -2737,50 +2733,6 @@ export default function App() {
                           setAuditFromTime('');
                           setAuditToDate(t);
                           setAuditToTime('');
-                        },
-                      },
-                      {
-                        label: 'Sblm 14:00',
-                        active:
-                          auditFromDate === wibYmd(0) &&
-                          auditToDate === wibYmd(0) &&
-                          auditFromTime === '00:00' &&
-                          auditToTime === '14:00',
-                        apply: () => {
-                          const t = wibYmd(0);
-                          setAuditFromDate(t);
-                          setAuditFromTime('00:00');
-                          setAuditToDate(t);
-                          setAuditToTime('14:00');
-                        },
-                      },
-                      {
-                        label: 'Stlh 14:00 (Besok)',
-                        active:
-                          auditFromDate === wibYmd(0) &&
-                          auditToDate === wibYmd(0) &&
-                          auditFromTime === '14:01' &&
-                          auditToTime === '23:59',
-                        apply: () => {
-                          const t = wibYmd(0);
-                          setAuditFromDate(t);
-                          setAuditFromTime('14:01');
-                          setAuditToDate(t);
-                          setAuditToTime('23:59');
-                        },
-                      },
-                      {
-                        label: 'Shift 14:01–14:00',
-                        active:
-                          auditFromDate === wibYmd(1) &&
-                          auditToDate === wibYmd(0) &&
-                          auditFromTime === '14:01' &&
-                          auditToTime === '14:00',
-                        apply: () => {
-                          setAuditFromDate(wibYmd(1));
-                          setAuditFromTime('14:01');
-                          setAuditToDate(wibYmd(0));
-                          setAuditToTime('14:00');
                         },
                       },
                       {
