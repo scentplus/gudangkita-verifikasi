@@ -413,7 +413,7 @@ export default function App() {
     const blob = new Blob([buildProductCsvTemplate()], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'template-stok-alokasi-gudangkita.csv';
+    a.download = 'template-stok-scentcheck.csv';
     a.click();
   };
 
@@ -1190,7 +1190,7 @@ export default function App() {
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `manifest-gudangkita-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `manifest-scentcheck-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
   };
 
@@ -1277,10 +1277,10 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <div className="text-sm font-semibold tracking-tight text-zinc-900 leading-tight truncate">
-                GudangKita
+                ScentCheck
               </div>
               <div className="text-[11px] text-zinc-500 leading-tight">
-                Verifikasi Pesanan
+                Verifikasi &amp; Kontrol Order
               </div>
             </div>
           </div>
@@ -2603,7 +2603,7 @@ export default function App() {
               {/* Printable Manifest Header */}
               <div className="hidden print-only border-b border-zinc-300 pb-3 mb-3">
                 <div className="text-lg font-semibold text-zinc-900">
-                  Manifest Serah Terima Kurir — GudangKita
+                  Manifest Serah Terima Kurir — ScentCheck
                 </div>
                 <div className="text-xs text-zinc-600 mt-1">
                   Dicetak: {nowWibLabel()} · Periode: {auditWindowLabel} · Platform:{' '}

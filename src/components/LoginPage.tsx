@@ -168,12 +168,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
           </div>
           <div>
             <h1 className="text-lg font-semibold tracking-tight text-zinc-900">
-              GudangKita Verifikasi
+              ScentCheck
             </h1>
             <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
               {isSupabaseConfigured
-                ? 'Masuk menggunakan akun Divisi Admin untuk memulai scan resi & verifikasi paket'
-                : 'Masuk dengan akun Divisi Admin untuk mode lokal'}
+                ? 'Verifikasi & Kontrol Order — masuk dengan akun Divisi Admin'
+                : 'Verifikasi & Kontrol Order — masuk untuk mode lokal'}
             </p>
           </div>
         </div>
